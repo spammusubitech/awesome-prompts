@@ -42,6 +42,11 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 | Tool | Type | One-liner | Key flags |
 |---|---|---|---|
 | [`gen_image.py`](gen_image.py) | net·key | Gemini text→image / image-edit (persona ref, cover bank). No baked text. | `--prompt --ref --out` |
+| [`blob_carousel_briefs.py`](blob_carousel_briefs.py) | offline | Blob-specific idea → 7-slide carousel markdown/JSON specs with mixed CTA support. | `--ideas-file --limit --cta-policy` |
+| [`blob_render_carousel.py`](blob_render_carousel.py) | offline | Render Blob carousel JSON specs to native TikTok-style 1080×1920 PNG slides using local photo banks. | `--spec/--in-dir --hook-bank --image-bank --style native` |
+| [`blob_make_pack.py`](blob_make_pack.py) | offline | One-command Blob production pack: latest ideas → specs → rendered slides → `ready/latest/index.html` review dashboard. | `--ideas-file --limit --date` |
+| [`blob_digest.py`](blob_digest.py) | offline | Surface outperformer signals and post-ready packs in local HTML/Markdown/JSON plus a Slack-shaped payload preview. | `--run-manifest --primary-category` |
+| [`busydadfinance_make_pack.py`](busydadfinance_make_pack.py) | offline | One-command Busydadfinance seed pack: finance/parent signals → rendered carousel packs → HTML digest. | `--date --limit` |
 | [`gen_video.py`](gen_video.py) | net·key | Kling (fal.ai) image→video clip. | `--image --prompt --duration` |
 | [`caption_composite.py`](caption_composite.py) | offline | Composite caption text onto a photo with platform-safe margins (PIL). Free, re-renderable. | `--image --text --position --box` |
 | [`render_video.py`](render_video.py) | net·node | Assemble the final 9:16 video: animated **hook (~3s) + app demo**, via Remotion. `--dry-run` to preview props. | `--demo --hook-text --hook-media --hook-seconds --out` |

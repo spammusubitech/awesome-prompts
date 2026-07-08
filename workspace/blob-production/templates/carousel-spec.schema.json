@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.blob/carousel-spec.schema.json",
+  "title": "Blob Carousel Spec",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source_idea_file",
+    "idea_number",
+    "title",
+    "target_theme",
+    "reference_trend_or_source",
+    "format",
+    "platforms",
+    "cover_text",
+    "final_cta",
+    "blob_plug",
+    "faceless_image_notes",
+    "slides",
+    "caption"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "source_idea_file": {
+      "type": "string"
+    },
+    "idea_number": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "target_theme": {
+      "type": "string"
+    },
+    "reference_trend_or_source": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string"
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cover_text": {
+      "type": "string"
+    },
+    "final_cta": {
+      "type": "string"
+    },
+    "blob_plug": {
+      "type": "string"
+    },
+    "faceless_image_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "required": [
+          "slide",
+          "role",
+          "text",
+          "visual_direction",
+          "design_notes"
+        ],
+        "properties": {
+          "slide": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "cover",
+              "body",
+              "cta"
+            ]
+          },
+          "headline": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "visual_direction": {
+            "type": "string"
+          },
+          "design_notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "caption": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "object"
+    }
+  }
+}

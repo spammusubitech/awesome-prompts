@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""blob_digest - surface Blob outperformer signals and ready packs locally.
+
+This tool reads the latest `blob_make_pack.py` run manifest and writes a local
+digest for review. It does not send network requests. The Slack payload is a
+file-shaped preview so the message can be reviewed before a webhook is wired.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+import _common as c
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_READY_LATEST = REPO_ROOT / "workspace" / "blob-production" / "ready" / "latest"
+DEFAULT_TRENDWATCH = REPO_ROOT / "workspace" / "blob-trendwatch"
+
+
+def rel(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def resolve_repo_path(value: str | None, default: Path | None = None) -> Path | None:
+    if value is None:
+        return default
+    path = Path(value)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def read_text(path: Path | None) -> str:
+    if not path or not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
+def read_json(path: Path) -> dict:
+    if not path.exists():
+        c.fail(f"Run manifest not found: {rel(path)}", code="not_found")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        c.fail(f"Run manifest is not valid JSON: {exc}", code="bad_input")
+
+
+def markdown_section(markdown: str, heading: str) -> str:
+    pattern = re.compile(rf"^##\s+{re.escape(heading)}\s*$", re.MULTILINE)
+    match = pattern.search(markdown)
+    if not match:
+        return ""
+    start = match.end()
+    next_heading = re.search(r"^##\s+", markdown[start:], flags=re.MULTILINE)
+    end = start + next_heading.start() if next_heading else len(markdown)
+    return markdown[start:end].strip()
+
+
+def parse_numbered_items(section: str) -> list[dict]:
+    items: list[dict] = []
+    for line in section.splitlines():
+        line = line.strip()
+        match = re.match(r"^\d+\.\s+\*\*(.+?)\*\*:?\s*(.*)$", line)
+        if match:
+            items.append({
+                "title": match.group(1).strip(),
+                "why": match.group(2).strip(),
+            })
+            continue
+        match = re.match(r"^\d+\.\s+(.+)$", line)
+        if match:
+            items.append({"title": match.group(1).strip(), "why": ""})
+    return items
+
+
+def parse_bullet_items(section: str) -> list[str]:
+    items: list[str] = []
+    for line in section.splitlines():
+        line = line.strip()
+        if line.startswith("- "):
+            items.append(line[2:].strip())
+    return items
+
+
+def split_table_row(line: str) -> list[str]:
+    return [part.strip() for part in line.strip().strip("|").split("|")]
+
+
+def parse_ranked_tables(competitors_dir: Path, limit: int) -> list[dict]:
+    if not competitors_dir.exists():
+        return []
+
+    rows: list[dict] = []
+    for path in sorted(competitors_dir.glob("*.md")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        table_header: list[str] | None = None
+        for line in lines:
+            if not line.startswith("|"):
+                table_header = None
+                continue
+            cells = split_table_row(line)
+            if any(cell.lower() == "rank" for cell in cells) and any(cell.lower() == "url" for cell in cells):
+                table_header = [cell.lower() for cell in cells]
+                continue
+            if table_header is None or set(cells) <= {"---", "---:", ":---"}:
+                continue
+            if not any("http" in cell for cell in cells):
+                continue
+            data = dict(zip(table_header, cells))
+            rows.append({
+                "source": rel(path),
+                "rank": data.get("rank", ""),
+                "date": data.get("date", ""),
+                "url": data.get("url", ""),
+                "views": data.get("views", ""),
+                "engagement": data.get("engagement", ""),
+                "freshness": data.get("freshness", ""),
+                "attribution": data.get("attribution", ""),
+                "hook": data.get("hook/caption", "") or data.get("caption", ""),
+                "type": "live_ranked_video",
+            })
+    return rows[:limit]
+
+
+def collect_outperformers(trend_report: Path, competitors_dir: Path, limit: int) -> tuple[str, list[dict]]:
+    live_rows = parse_ranked_tables(competitors_dir, limit)
+    if live_rows:
+        return "live_ranked_video", live_rows
+
+    markdown = read_text(trend_report)
+    patterns = parse_numbered_items(markdown_section(markdown, "Target Patterns To Mine"))
+    hooks = parse_bullet_items(markdown_section(markdown, "Transferable Hook Formulas"))
+
+    seed_items: list[dict] = []
+    for item in patterns:
+        seed_items.append({
+            "type": "seed_pattern",
+            "title": item["title"],
+            "why": item["why"] or "Seeded from the local Blob niche strategy.",
+            "source": rel(trend_report),
+        })
+    for hook in hooks:
+        seed_items.append({
+            "type": "seed_hook_formula",
+            "title": hook,
+            "why": "Hook formula to test in the productivity / screen-time niche.",
+            "source": rel(trend_report),
+        })
+    return "seed_patterns", seed_items[:limit]
+
+
+def first_caption_line(path: Path) -> str:
+    text = read_text(path).strip()
+    if not text:
+        return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            return line[:180]
+    return ""
+
+
+def collect_packs(run_manifest: dict, limit: int) -> list[dict]:
+    rendered = ((run_manifest.get("render") or {}).get("rendered") or [])[:limit]
+    packs: list[dict] = []
+    for idx, item in enumerate(rendered, start=1):
+        output_dir = REPO_ROOT / item["output_dir"]
+        preview = REPO_ROOT / item["preview"]
+        caption = REPO_ROOT / item["caption"]
+        prompts = REPO_ROOT / item["image_prompts"]
+        packs.append({
+            "rank": idx,
+            "title": item.get("title") or output_dir.name,
+            "output_dir": rel(output_dir),
+            "output_dir_abs": str(output_dir),
+            "preview": rel(preview),
+            "preview_abs": str(preview),
+            "caption": rel(caption),
+            "image_prompts": rel(prompts),
+            "slides": item.get("slides", []),
+            "caption_preview": first_caption_line(caption),
+        })
+    return packs
+
+
+def markdown_link(label: str, path: str | None) -> str:
+    if not path:
+        return label
+    return f"[{label}]({path})"
+
+
+def href_from(base_dir: Path, target: Path | str | None) -> str:
+    if not target:
+        return "#"
+    value = str(target)
+    if value.startswith(("http://", "https://")):
+        return value
+    path = Path(value)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    return quote(os.path.relpath(path, base_dir), safe="/._-#")
+
+
+def escape(value) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def write_digest_markdown(path: Path, digest: dict) -> None:
+    lines = [
+        f"# Blob Local Digest - {digest['run_date']}",
+        "",
+        f"- **Primary category**: {digest['primary_category']}",
+        f"- **Generated at**: {digest['generated_at']}",
+        f"- **Signal mode**: {digest['outperformer_mode']}",
+        f"- **Review dashboard**: `{digest['review_page_abs']}`",
+        "",
+        "## Outperformers / Signals",
+        "",
+    ]
+    if digest["outperformers"]:
+        for idx, item in enumerate(digest["outperformers"], start=1):
+            if item["type"] == "live_ranked_video":
+                lines.extend([
+                    f"### {idx}. Ranked video",
+                    f"- **URL**: {item.get('url', '')}",
+                    f"- **Views**: {item.get('views', '')}",
+                    f"- **Engagement**: {item.get('engagement', '')}",
+                    f"- **Attribution**: {item.get('attribution', '')}",
+                    f"- **Hook/caption**: {item.get('hook', '')}",
+                    f"- **Source**: `{item.get('source', '')}`",
+                    "",
+                ])
+            else:
+                lines.extend([
+                    f"### {idx}. {item['title']}",
+                    f"- **Why it matters**: {item.get('why', '')}",
+                    f"- **Source**: `{item.get('source', '')}`",
+                    "",
+                ])
+    else:
+        lines.extend([
+            "No live outperformers or seed patterns found.",
+            "",
+        ])
+
+    lines.extend([
+        "## Post-Ready Packs",
+        "",
+    ])
+    for pack in digest["packs"]:
+        lines.extend([
+            f"### {pack['rank']}. {pack['title']}",
+            f"- **Preview**: `{pack['preview_abs']}`",
+            f"- **Folder**: `{pack['output_dir_abs']}`",
+            f"- **Caption**: `{pack['caption']}`",
+            f"- **Image prompts**: `{pack['image_prompts']}`",
+            f"- **Caption preview**: {pack['caption_preview']}",
+            "",
+        ])
+
+    lines.extend([
+        "## Next Local Refinement Prompts",
+        "",
+        "- `Rerender pack 2 with more premium/stroked TikTok text and no sticker backgrounds.`",
+        "- `Make three sharper hook variants for the highest-potential pack.`",
+        "- `Swap the background images on pack 3 for more screen-time specific imagery.`",
+        "- `Turn signal 1 into five new carousel concepts.`",
+        "",
+    ])
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def slack_payload(digest: dict) -> dict:
+    top_signals = digest["outperformers"][:5]
+    top_packs = digest["packs"][:5]
+    signal_lines = []
+    for idx, item in enumerate(top_signals, start=1):
+        title = item.get("title") or item.get("hook") or item.get("url") or "Signal"
+        if item.get("type") == "live_ranked_video" and item.get("url"):
+            signal_lines.append(f"{idx}. <{item['url']}|{title}>")
+        else:
+            signal_lines.append(f"{idx}. {title}")
+    pack_lines = []
+    for pack in top_packs:
+        pack_lines.append(f"{pack['rank']}. {pack['title']} - {pack['preview_abs']}")
+    return {
+        "text": f"Blob local digest ready: {len(top_signals)} signals, {len(top_packs)} post-ready packs.",
+        "blocks": [
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"*Blob local digest ready*\nPrimary category: {digest['primary_category']}",
+                },
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "*Outperformers / signals*\n" + ("\n".join(signal_lines) or "None found."),
+                },
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "*Post-ready packs*\n" + ("\n".join(pack_lines) or "None found."),
+                },
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"Review locally: `{digest['review_page_abs']}`",
+                },
+            },
+        ],
+    }
+
+
+def write_digest_html(path: Path, digest: dict) -> None:
+    base_dir = path.parent
+    live_count = sum(1 for item in digest["outperformers"] if item.get("type") == "live_ranked_video" and item.get("url"))
+    signal_cards = []
+    for idx, item in enumerate(digest["outperformers"], start=1):
+        if item.get("type") == "live_ranked_video":
+            title = item.get("hook") or "Ranked video"
+            source_link = (
+                f'<a class="button primary" href="{escape(item.get("url"))}">Open source post</a>'
+                if item.get("url") else
+                '<span class="button disabled">No source URL</span>'
+            )
+            meta = [
+                ("Views", item.get("views")),
+                ("Engagement", item.get("engagement")),
+                ("Freshness", item.get("freshness")),
+                ("Attribution", item.get("attribution")),
+            ]
+            meta_html = "".join(
+                f'<span><strong>{escape(label)}</strong>{escape(value or "unknown")}</span>'
+                for label, value in meta
+            )
+            signal_cards.append(f"""
+            <article class="signal">
+              <div class="rank">#{idx}</div>
+              <div>
+                <p class="eyebrow">Live ranked source</p>
+                <h3>{escape(title)}</h3>
+                <div class="metric-grid">{meta_html}</div>
+                <div class="actions">
+                  {source_link}
+                  <a class="button" href="{href_from(base_dir, item.get("source"))}">source notes</a>
+                </div>
+              </div>
+            </article>
+            """)
+        else:
+            signal_cards.append(f"""
+            <article class="signal">
+              <div class="rank">#{idx}</div>
+              <div>
+                <p class="eyebrow">Seed signal</p>
+                <h3>{escape(item.get("title"))}</h3>
+                <p>{escape(item.get("why"))}</p>
+                <div class="actions">
+                  <a class="button" href="{href_from(base_dir, item.get("source"))}">source report</a>
+                </div>
+              </div>
+            </article>
+            """)
+
+    pack_cards = []
+    for pack in digest["packs"]:
+        pack_cards.append(f"""
+        <article class="pack">
+          <a class="preview" href="{href_from(base_dir, pack.get("preview"))}">
+            <img src="{href_from(base_dir, pack.get("preview"))}" alt="{escape(pack.get("title"))} contact sheet">
+          </a>
+          <div class="pack-body">
+            <p class="eyebrow">Post-ready pack #{escape(pack.get("rank"))}</p>
+            <h3>{escape(pack.get("title"))}</h3>
+            <p>{escape(pack.get("caption_preview"))}</p>
+            <div class="actions">
+              <a class="button primary" href="{href_from(base_dir, pack.get("output_dir"))}">deck folder</a>
+              <a class="button" href="{href_from(base_dir, pack.get("caption"))}">caption</a>
+              <a class="button" href="{href_from(base_dir, pack.get("image_prompts"))}">image prompts</a>
+            </div>
+          </div>
+        </article>
+        """)
+
+    live_note = (
+        f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included."
+        if live_count else
+        "No live TikTok/Reels links in this run yet; these are seed signals until collection/manual URLs are added."
+    )
+    page = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blob Digest - {escape(digest['run_date'])}</title>
+  <style>
+    :root {{
+      color-scheme: light;
+      --bg: #f5f2ec;
+      --panel: #fffdfa;
+      --ink: #161514;
+      --muted: #635f58;
+      --line: #ded7cb;
+      --accent: #1d3b34;
+      --accent-soft: #e5eee7;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }}
+    header {{
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      padding: 34px 38px 24px;
+    }}
+    h1 {{ margin: 0 0 10px; font-size: 34px; letter-spacing: 0; }}
+    h2 {{ margin: 0 0 14px; font-size: 24px; }}
+    h3 {{ margin: 2px 0 8px; font-size: 20px; line-height: 1.15; }}
+    p {{ line-height: 1.45; color: var(--muted); }}
+    main {{ padding: 28px 38px 46px; }}
+    .summary, .signal, .pack {{
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }}
+    .summary {{ padding: 18px; margin-bottom: 22px; }}
+    .summary-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }}
+    .summary-grid span, .metric-grid span {{
+      display: block;
+      background: #f4f0e8;
+      border-radius: 6px;
+      padding: 10px 12px;
+      color: var(--muted);
+    }}
+    strong {{ display: block; color: var(--ink); margin-bottom: 3px; }}
+    .section {{ margin-top: 28px; }}
+    .signals {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 14px;
+    }}
+    .signal {{
+      display: grid;
+      grid-template-columns: 54px 1fr;
+      gap: 14px;
+      padding: 16px;
+    }}
+    .rank {{
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 800;
+      font-size: 14px;
+    }}
+    .eyebrow {{
+      margin: 0;
+      text-transform: uppercase;
+      letter-spacing: 0;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--accent);
+    }}
+    .metric-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px;
+      margin: 12px 0;
+    }}
+    .packs {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 18px;
+    }}
+    .pack {{ overflow: hidden; }}
+    .preview img {{ display: block; width: 100%; background: #eee; }}
+    .pack-body {{ padding: 16px; }}
+    .actions {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }}
+    .button {{
+      display: inline-flex;
+      align-items: center;
+      min-height: 34px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 7px 11px;
+      color: var(--ink);
+      background: #fff;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 700;
+    }}
+    .button.primary {{ background: var(--accent); color: #fff; border-color: var(--accent); }}
+    .button.disabled {{ color: #918a7e; background: #f2ede5; }}
+    .note {{
+      border-left: 4px solid var(--accent);
+      background: #fffdfa;
+      padding: 12px 14px;
+      margin: 0 0 16px;
+      border-radius: 6px;
+    }}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Blob Local Digest</h1>
+    <p>{escape(digest['primary_category'])}</p>
+  </header>
+  <main>
+    <section class="summary">
+      <h2>Run Summary</h2>
+      <p class="note">{escape(live_note)}</p>
+      <div class="summary-grid">
+        <span><strong>Date</strong>{escape(digest['run_date'])}</span>
+        <span><strong>Signal mode</strong>{escape(digest['outperformer_mode'])}</span>
+        <span><strong>Signals</strong>{len(digest['outperformers'])}</span>
+        <span><strong>Packs</strong>{len(digest['packs'])}</span>
+      </div>
+      <div class="actions">
+        <a class="button primary" href="{href_from(base_dir, digest.get('review_page'))}">review dashboard</a>
+        <a class="button" href="{href_from(base_dir, digest.get('trend_report'))}">trend report</a>
+        <a class="button" href="{href_from(base_dir, digest.get('collection_status'))}">collection status</a>
+      </div>
+    </section>
+    <section class="section">
+      <h2>Outperformers / Signals</h2>
+      <div class="signals">{''.join(signal_cards)}</div>
+    </section>
+    <section class="section">
+      <h2>Post-Ready Packs</h2>
+      <div class="packs">{''.join(pack_cards)}</div>
+    </section>
+  </main>
+</body>
+</html>
+"""
+    path.write_text(page, encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Write a local Blob digest for signals and post-ready packs.")
+    parser.add_argument("--run-manifest", default=str(DEFAULT_READY_LATEST / "latest-run.json"))
+    parser.add_argument("--trend-report", help="Trend report markdown. Defaults to trends/<run date>.md.")
+    parser.add_argument("--collection-status", help="Collection status markdown. Defaults to trends/<run date>-collection-status.md.")
+    parser.add_argument("--competitors-dir", default=str(DEFAULT_TRENDWATCH / "competitors"))
+    parser.add_argument("--out-dir", default=str(DEFAULT_READY_LATEST))
+    parser.add_argument("--primary-category", default="productivity / screen time / self-improvement")
+    parser.add_argument("--top-outperformers", type=int, default=8)
+    parser.add_argument("--top-packs", type=int, default=5)
+    args = parser.parse_args()
+    c.set_tool("blob_digest")
+
+    run_manifest_path = resolve_repo_path(args.run_manifest)
+    assert run_manifest_path
+    run_manifest = read_json(run_manifest_path)
+    run_date = run_manifest.get("date") or datetime.now(timezone.utc).date().isoformat()
+
+    trend_report = resolve_repo_path(
+        args.trend_report,
+        DEFAULT_TRENDWATCH / "trends" / f"{run_date}.md",
+    )
+    collection_status = resolve_repo_path(
+        args.collection_status,
+        DEFAULT_TRENDWATCH / "trends" / f"{run_date}-collection-status.md",
+    )
+    competitors_dir = resolve_repo_path(args.competitors_dir, DEFAULT_TRENDWATCH / "competitors")
+    out_dir = resolve_repo_path(args.out_dir, DEFAULT_READY_LATEST)
+    assert trend_report and collection_status and competitors_dir and out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    mode, outperformers = collect_outperformers(trend_report, competitors_dir, args.top_outperformers)
+    packs = collect_packs(run_manifest, args.top_packs)
+    review_page = REPO_ROOT / (run_manifest.get("review_dir") or rel(DEFAULT_READY_LATEST)) / "index.html"
+    digest = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "run_date": run_date,
+        "primary_category": args.primary_category,
+        "outperformer_mode": mode,
+        "run_manifest": rel(run_manifest_path),
+        "trend_report": rel(trend_report),
+        "collection_status": rel(collection_status),
+        "review_page": rel(review_page),
+        "review_page_abs": str(review_page),
+        "outperformers": outperformers,
+        "packs": packs,
+    }
+
+    markdown_path = out_dir / "digest.md"
+    html_path = out_dir / "digest.html"
+    json_path = out_dir / "digest.json"
+    slack_path = out_dir / "slack-payload.json"
+    write_digest_markdown(markdown_path, digest)
+    write_digest_html(html_path, digest)
+    json_path.write_text(json.dumps(digest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    slack_path.write_text(json.dumps(slack_payload(digest), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    c.emit({
+        "run_date": run_date,
+        "primary_category": args.primary_category,
+        "outperformer_mode": mode,
+        "outperformers_count": len(outperformers),
+        "packs_count": len(packs),
+        "digest_markdown": rel(markdown_path),
+        "digest_html": rel(html_path),
+        "digest_json": rel(json_path),
+        "slack_payload": rel(slack_path),
+        "review_page": rel(review_page),
+    })
+
+
+if __name__ == "__main__":
+    main()

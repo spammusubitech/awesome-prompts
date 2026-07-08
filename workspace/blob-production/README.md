@@ -1,0 +1,200 @@
+# Blob Local Workflow
+
+This folder is the Blob-specific production workspace. It is intentionally local and gitignored.
+
+## Easy Mode
+
+When `workspace/blob-trendwatch/ideas/YYYY-MM-DD.md` exists and your photo banks have images, run one command:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_make_pack.py \
+  --date 2026-07-05 \
+  --limit 5
+```
+
+That writes:
+
+- carousel specs in `workspace/blob-production/carousels/YYYY-MM-DD/`
+- rendered slides in `workspace/blob-production/ready/YYYY-MM-DD-photo-bank/`
+- a review dashboard at `workspace/blob-production/ready/latest/index.html`
+
+Then write the local digest:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_digest.py \
+  --primary-category "productivity / screen time / self-improvement"
+```
+
+That writes:
+
+- `workspace/blob-production/ready/latest/digest.html`
+- `workspace/blob-production/ready/latest/digest.md`
+- `workspace/blob-production/ready/latest/digest.json`
+- `workspace/blob-production/ready/latest/slack-payload.json`
+
+Open `digest.html` first when you want the surfaced dashboard: outperformers/signals, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
+
+For layout-only testing without photo-bank images, add `--allow-placeholder-images`.
+
+## First-Time Setup
+
+From the repo root:
+
+```bash
+python3 -m pip install -r tools/requirements.txt
+```
+
+If you do not want to install everything, install only the dependency a tool asks for. The offline generator does not need network keys.
+
+Optional keys live in `tools/.env`:
+
+```bash
+cp tools/.env.example tools/.env
+```
+
+Fill only the keys you need. Carousel brief generation does not require keys.
+
+## Run A Trendwatch Pass
+
+Try account collection first:
+
+```bash
+python3 tools/blob_trendwatch_pass.py \
+  --handle opal \
+  --handle jomoapp \
+  --handle onesecapp \
+  --handle screenzenapp \
+  --count 30
+```
+
+If a handle is wrong or scraping fails, use manual URLs:
+
+```bash
+python3 tools/blob_trendwatch_pass.py \
+  --manual-url-file workspace/blob-production/manual-urls/urls.txt
+```
+
+Outputs land in:
+
+- `workspace/blob-trendwatch/competitors/`
+- `workspace/blob-trendwatch/raw/`
+- `workspace/blob-trendwatch/trends/YYYY-MM-DD-collection-status.md`
+
+## Generate Recommendations
+
+After collection, ask Codex:
+
+> Read `workspace/blob-trendwatch/competitors/`, `workspace/blob-trendwatch/experiments.md`, and `workspace/blob-production/style-guide.md`. Update `workspace/blob-trendwatch/trends/YYYY-MM-DD.md` and generate 10 Blob ideas in `workspace/blob-trendwatch/ideas/YYYY-MM-DD.md`.
+
+For the seed pass, this already exists:
+
+```text
+workspace/blob-trendwatch/ideas/2026-07-05.md
+```
+
+## Generate Carousel Briefs
+
+Generate five production-ready briefs from the latest ideas file:
+
+```bash
+python3 tools/blob_carousel_briefs.py --limit 5 --date 2026-07-05 --cta-policy mixed
+```
+
+Or target a specific ideas file:
+
+```bash
+python3 tools/blob_carousel_briefs.py \
+  --ideas-file workspace/blob-trendwatch/ideas/2026-07-05.md \
+  --out-dir workspace/blob-production/carousels/2026-07-05 \
+  --limit 5 \
+  --cta-policy mixed
+```
+
+Outputs land in:
+
+```text
+workspace/blob-production/carousels/YYYY-MM-DD/
+```
+
+Each carousel gets:
+
+- `{slug}.md` for human production
+- `{slug}.json` for structured downstream use
+- `batch-manifest.json`
+- `index.md`
+
+## Render Post-Ready TikTok Slides
+
+Use the bundled Codex Python runtime if your system Python does not have Pillow:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_render_carousel.py \
+  --in-dir workspace/blob-production/carousels/2026-07-05 \
+  --out-root workspace/blob-production/ready/2026-07-05 \
+  --style native
+```
+
+That creates:
+
+- `slide_01.png` through `slide_07.png`
+- `caption.txt`
+- `render-manifest.json`
+- `preview-contact-sheet.png`
+
+Outputs land in:
+
+```text
+workspace/blob-production/ready/YYYY-MM-DD/{carousel-slug}/
+```
+
+If you have local faceless lifestyle photos, put them in the photo banks and render with:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_render_carousel.py \
+  --in-dir workspace/blob-production/carousels/2026-07-05 \
+  --hook-bank workspace/blob-production/photo-banks/hooks \
+  --image-bank workspace/blob-production/photo-banks/lifestyle \
+  --style native \
+  --require-images
+```
+
+For post-ready TikToks, use photo banks. Without photo banks, the renderer creates a layout-only fallback so you can review copy and spacing, but the intended final look is native TikTok text over motivational/aesthetic photos.
+
+Each rendered deck also writes `pinterest-inspired-image-prompts.md` so you can source or generate the exact background shots needed for that carousel.
+
+The default native text mode is `stroked`: white Helvetica Neue-style text with black outline and no baked-in TikTok carousel counter. If readability is impossible on a specific image, rerender with `--native-text-mode stickers` as a fallback.
+
+## Optional Scheduling Dry Run
+
+Do not auto-publish. Use the scheduling dry run only after assets exist and have been reviewed:
+
+```bash
+python3 tools/schedule_post.py \
+  --channel-id POSTIZ_CHANNEL_ID \
+  --when 2026-07-08T08:30:00 \
+  --caption "Caption text here" \
+  --media path/to/slide_01.png
+```
+
+The script is dry-run by default. It only posts if `--live` is passed.
+
+For early TikTok accounts, the transcript-inspired recommendation is: generate drafts, review them, send to phone/Postiz draft, add trending music in TikTok, then post manually while warming the account.
+
+## Output Map
+
+- `workspace/blob-trendwatch/brief.md`: Blob research brief.
+- `workspace/blob-trendwatch/production-stack.md`: Tools and production path.
+- `workspace/blob-trendwatch/current-plan.md`: What to do next.
+- `workspace/blob-trendwatch/competitors/`: Competitor/account notes.
+- `workspace/blob-trendwatch/trends/`: Trend reports and collection status.
+- `workspace/blob-trendwatch/ideas/`: Dated recommendation files.
+- `workspace/blob-trendwatch/experiments.md`: Posted results and learnings.
+- `workspace/blob-production/style-guide.md`: Blob creative rules.
+- `workspace/blob-production/templates/`: Carousel schema/template.
+- `workspace/blob-production/carousels/`: Generated carousel briefs.
+- `workspace/blob-production/ready/`: Post-ready slide PNGs and captions.
+- `workspace/blob-production/photo-banks/`: Optional local image banks for hook/body slides.
