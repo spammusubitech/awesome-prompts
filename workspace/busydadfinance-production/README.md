@@ -25,11 +25,43 @@ That writes:
 - `workspace/busydadfinance-production/ready/latest/slack-payload.json`
 - `workspace/busydadfinance-production/ready/latest/index.html`
 
-Open `digest.html` first. It surfaces outperformer signals, actual TikTok/Reels/Shorts links when live URLs exist, and the post-ready packs with contact-sheet previews.
+If live account/manual URL pulls exist, refresh the digest with seed exclusion and niche filtering:
 
-## Current Limitation
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_digest.py \
+  --run-manifest workspace/busydadfinance-production/ready/latest/latest-run.json \
+  --trend-report workspace/busydadfinance-trendwatch/trends/2026-07-08.md \
+  --collection-status workspace/busydadfinance-trendwatch/trends/2026-07-08-discovery-collection-status.md \
+  --competitors-dir workspace/busydadfinance-trendwatch/competitors \
+  --out-dir workspace/busydadfinance-production/ready/latest \
+  --brand-name Busydadfinance \
+  --primary-category "personal finance / early retirement / investing / parent money" \
+  --seed-url-file workspace/busydadfinance-production/manual-urls/urls.txt \
+  --include-keyword "finance,personalfinance,financetok,money,budget,budgeting,invest,investing,saving,savings,debt,credit,retirement,retire,fire,financial,rich,wealth,income,portfolio,mortgage,card,underconsumption,daycare,family,kid,parent,child" \
+  --top-outperformers 12 \
+  --top-packs 5
+```
 
-The first Busydadfinance run is seed-only. It does not contain live TikTok links yet. Add direct post URLs or account pulls before treating the signal section as true outperformer evidence.
+Open `digest.html` first. It surfaces non-seed outperformer signals split into video and carousel/photo sections, actual TikTok/Reels/Shorts links when live URLs exist, and the post-ready packs with contact-sheet previews.
+
+## Seed-Post Discovery
+
+Use seed posts as examples for accounts/topics to mine, not as the final outperformer list:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_trendwatch_pass.py \
+  --workspace workspace/busydadfinance-trendwatch \
+  --handle raitryna \
+  --handle angieonabudget \
+  --handle steven \
+  --handle dollarswithdrew \
+  --count 30 \
+  --top 12 \
+  --force-ytdlp \
+  --date 2026-07-08-discovery
+```
 
 When `workspace/busydadfinance-trendwatch/competitors/*.md` contains ranked tables with a `URL` column, `digest.html` turns those URLs into source-post buttons.
 

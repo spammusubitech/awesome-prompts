@@ -15,7 +15,7 @@ import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import _common as c
 
@@ -97,11 +97,137 @@ def split_table_row(line: str) -> list[str]:
     return [part.strip() for part in line.strip().strip("|").split("|")]
 
 
-def parse_ranked_tables(competitors_dir: Path, limit: int) -> list[dict]:
+def canonical_url(url: str | None) -> str:
+    value = (url or "").strip()
+    if not value:
+        return ""
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return value.split("?", 1)[0].rstrip("/")
+    if not parts.scheme or not parts.netloc:
+        return value.split("?", 1)[0].rstrip("/")
+    return urlunsplit((
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        parts.path.rstrip("/"),
+        "",
+        "",
+    ))
+
+
+def post_format_from_url(url: str | None) -> str:
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return "unknown"
+    host = parts.netloc.lower()
+    path = parts.path.lower()
+    if "tiktok.com" in host:
+        if "/photo/" in path:
+            return "carousel"
+        if "/video/" in path:
+            return "video"
+    if "instagram.com" in host:
+        if "/reel/" in path:
+            return "video"
+        if "/p/" in path:
+            return "carousel"
+    if "youtube.com" in host and "/shorts/" in path:
+        return "video"
+    return "unknown"
+
+
+def format_bucket(post_format: str) -> str:
+    if post_format == "video":
+        return "videos"
+    if post_format == "carousel":
+        return "carousels"
+    return "unknown"
+
+
+def format_label(post_format: str | None) -> str:
+    labels = {
+        "video": "Video",
+        "carousel": "Carousel / photo post",
+        "unknown": "Unknown format",
+    }
+    return labels.get(post_format or "unknown", "Unknown format")
+
+
+def load_seed_urls(paths: list[Path]) -> set[str]:
+    seeds: set[str] = set()
+    for path in paths:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            value = line.strip()
+            if not value or value.startswith("#"):
+                continue
+            seeds.add(canonical_url(value))
+    return seeds
+
+
+def parse_metric(value: str | None) -> float:
+    if value is None:
+        return 0.0
+    clean = str(value).strip().replace(",", "")
+    if clean.endswith("%"):
+        clean = clean[:-1]
+    try:
+        return float(clean)
+    except ValueError:
+        return 0.0
+
+
+def row_sort_key(item: dict) -> tuple[float, float, int]:
+    freshness_weight = {
+        "rising": 3,
+        "peak": 2,
+        "evergreen-structure-only": 1,
+    }.get(str(item.get("freshness", "")).lower(), 0)
+    return (
+        parse_metric(item.get("engagement")),
+        parse_metric(item.get("views")),
+        freshness_weight,
+    )
+
+
+def normalize_keywords(values: list[str]) -> list[str]:
+    keywords: list[str] = []
+    for value in values:
+        for part in value.split(","):
+            clean = part.strip().lower()
+            if clean:
+                keywords.append(clean)
+    return list(dict.fromkeys(keywords))
+
+
+def matches_keywords(item: dict, keywords: list[str]) -> bool:
+    if not keywords:
+        return True
+    haystack = " ".join([
+        str(item.get("hook") or ""),
+        str(item.get("url") or ""),
+        str(item.get("attribution") or ""),
+    ]).lower()
+    return any(keyword in haystack for keyword in keywords)
+
+
+def parse_ranked_tables(
+    competitors_dir: Path,
+    limit: int,
+    seed_urls: set[str] | None = None,
+    include_keywords: list[str] | None = None,
+) -> tuple[list[dict], list[dict], int]:
     if not competitors_dir.exists():
-        return []
+        return [], [], 0
 
     rows: list[dict] = []
+    excluded: list[dict] = []
+    keyword_filtered = 0
+    seed_urls = seed_urls or set()
+    include_keywords = include_keywords or []
     for path in sorted(competitors_dir.glob("*.md")):
         lines = path.read_text(encoding="utf-8").splitlines()
         table_header: list[str] | None = None
@@ -118,25 +244,48 @@ def parse_ranked_tables(competitors_dir: Path, limit: int) -> list[dict]:
             if not any("http" in cell for cell in cells):
                 continue
             data = dict(zip(table_header, cells))
-            rows.append({
+            url = data.get("url", "")
+            item = {
                 "source": rel(path),
                 "rank": data.get("rank", ""),
                 "date": data.get("date", ""),
-                "url": data.get("url", ""),
+                "url": url,
+                "canonical_url": canonical_url(url),
                 "views": data.get("views", ""),
                 "engagement": data.get("engagement", ""),
                 "freshness": data.get("freshness", ""),
                 "attribution": data.get("attribution", ""),
                 "hook": data.get("hook/caption", "") or data.get("caption", ""),
-                "type": "live_ranked_video",
-            })
-    return rows[:limit]
+                "post_format": post_format_from_url(url),
+                "why": "Ranked source from the local competitor/manual URL table.",
+                "type": "live_ranked_post",
+            }
+            if item["canonical_url"] in seed_urls:
+                excluded.append(item)
+                continue
+            if not matches_keywords(item, include_keywords):
+                keyword_filtered += 1
+                continue
+            rows.append(item)
+    rows.sort(key=row_sort_key, reverse=True)
+    return rows[:limit], excluded, keyword_filtered
 
 
-def collect_outperformers(trend_report: Path, competitors_dir: Path, limit: int) -> tuple[str, list[dict]]:
-    live_rows = parse_ranked_tables(competitors_dir, limit)
+def collect_outperformers(
+    trend_report: Path,
+    competitors_dir: Path,
+    limit: int,
+    seed_urls: set[str],
+    include_keywords: list[str],
+) -> tuple[str, list[dict], list[dict], int]:
+    live_rows, excluded_seed_rows, keyword_filtered = parse_ranked_tables(
+        competitors_dir,
+        limit,
+        seed_urls,
+        include_keywords,
+    )
     if live_rows:
-        return "live_ranked_video", live_rows
+        return "live_ranked_posts", live_rows, excluded_seed_rows, keyword_filtered
 
     markdown = read_text(trend_report)
     patterns = parse_numbered_items(markdown_section(markdown, "Target Patterns To Mine"))
@@ -157,7 +306,16 @@ def collect_outperformers(trend_report: Path, competitors_dir: Path, limit: int)
             "why": "Hook formula to test in the productivity / screen-time niche.",
             "source": rel(trend_report),
         })
-    return "seed_patterns", seed_items[:limit]
+    return "seed_patterns", seed_items[:limit], excluded_seed_rows, keyword_filtered
+
+
+def group_outperformers_by_format(outperformers: list[dict]) -> dict[str, list[dict]]:
+    grouped = {"videos": [], "carousels": [], "unknown": []}
+    for item in outperformers:
+        if item.get("type") != "live_ranked_post":
+            continue
+        grouped[format_bucket(item.get("post_format", "unknown"))].append(item)
+    return grouped
 
 
 def first_caption_line(path: Path) -> str:
@@ -216,43 +374,89 @@ def escape(value) -> str:
     return html.escape("" if value is None else str(value))
 
 
+def is_live_item(item: dict) -> bool:
+    return item.get("type") == "live_ranked_post"
+
+
+def live_item_title(item: dict) -> str:
+    return item.get("hook") or f"Ranked {format_label(item.get('post_format')).lower()}"
+
+
+def extend_live_item_markdown(lines: list[str], idx: int, item: dict) -> None:
+    lines.extend([
+        f"### {idx}. {live_item_title(item)}",
+        f"- **Format**: {format_label(item.get('post_format'))}",
+        f"- **URL**: {item.get('url', '')}",
+        f"- **Views**: {item.get('views', '')}",
+        f"- **Engagement**: {item.get('engagement', '')}",
+        f"- **Freshness**: {item.get('freshness', '')}",
+        f"- **Attribution**: {item.get('attribution', '')}",
+        f"- **Hook/caption**: {item.get('hook', '')}",
+        f"- **Source**: `{item.get('source', '')}`",
+        "",
+    ])
+
+
 def write_digest_markdown(path: Path, digest: dict) -> None:
     lines = [
-        f"# Blob Local Digest - {digest['run_date']}",
+        f"# {digest['brand_name']} Local Digest - {digest['run_date']}",
         "",
         f"- **Primary category**: {digest['primary_category']}",
         f"- **Generated at**: {digest['generated_at']}",
         f"- **Signal mode**: {digest['outperformer_mode']}",
+        f"- **Seed URLs excluded**: {len(digest.get('excluded_seed_rows', []))}",
+        f"- **Off-niche rows filtered**: {digest.get('keyword_filtered_count', 0)}",
         f"- **Review dashboard**: `{digest['review_page_abs']}`",
         "",
-        "## Outperformers / Signals",
-        "",
     ]
-    if digest["outperformers"]:
-        for idx, item in enumerate(digest["outperformers"], start=1):
-            if item["type"] == "live_ranked_video":
-                lines.extend([
-                    f"### {idx}. Ranked video",
-                    f"- **URL**: {item.get('url', '')}",
-                    f"- **Views**: {item.get('views', '')}",
-                    f"- **Engagement**: {item.get('engagement', '')}",
-                    f"- **Attribution**: {item.get('attribution', '')}",
-                    f"- **Hook/caption**: {item.get('hook', '')}",
-                    f"- **Source**: `{item.get('source', '')}`",
-                    "",
-                ])
+
+    if digest["outperformer_mode"] == "live_ranked_posts":
+        grouped = digest["outperformers_by_format"]
+        sections = [
+            ("Video Outperformers", grouped.get("videos") or [], "No non-seed video outperformers found in this run."),
+            ("Carousel Outperformers", grouped.get("carousels") or [], "No non-seed carousel/photo outperformers found in this run."),
+            ("Unknown-Format Outperformers", grouped.get("unknown") or [], "No unknown-format live outperformers found in this run."),
+        ]
+        for heading, items, empty in sections:
+            lines.extend([f"## {heading}", ""])
+            if items:
+                for idx, item in enumerate(items, start=1):
+                    extend_live_item_markdown(lines, idx, item)
             else:
+                lines.extend([empty, ""])
+    else:
+        lines.extend([
+            "## Seed Signals",
+            "",
+        ])
+        if digest["outperformers"]:
+            for idx, item in enumerate(digest["outperformers"], start=1):
                 lines.extend([
                     f"### {idx}. {item['title']}",
                     f"- **Why it matters**: {item.get('why', '')}",
                     f"- **Source**: `{item.get('source', '')}`",
                     "",
                 ])
-    else:
+        else:
+            lines.extend([
+                "No live outperformers or seed patterns found.",
+                "",
+            ])
+
+    if digest.get("excluded_seed_rows"):
         lines.extend([
-            "No live outperformers or seed patterns found.",
+            "## Seed Posts Excluded",
+            "",
+            "These were used as examples for what to look for, not counted as outperformers.",
             "",
         ])
+        for idx, item in enumerate(digest["excluded_seed_rows"], start=1):
+            lines.extend([
+                f"{idx}. {item.get('url', '')}",
+                f"   - Format: {format_label(item.get('post_format'))}",
+                f"   - Source: `{item.get('source', '')}`",
+            ])
+        lines.append("")
 
     lines.extend([
         "## Post-Ready Packs",
@@ -282,33 +486,35 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
 
 
 def slack_payload(digest: dict) -> dict:
-    top_signals = digest["outperformers"][:5]
+    top_signals = [item for item in digest["outperformers"] if is_live_item(item)][:5]
+    if not top_signals:
+        top_signals = digest["outperformers"][:5]
     top_packs = digest["packs"][:5]
     signal_lines = []
     for idx, item in enumerate(top_signals, start=1):
         title = item.get("title") or item.get("hook") or item.get("url") or "Signal"
-        if item.get("type") == "live_ranked_video" and item.get("url"):
-            signal_lines.append(f"{idx}. <{item['url']}|{title}>")
+        if is_live_item(item) and item.get("url"):
+            signal_lines.append(f"{idx}. <{item['url']}|{format_label(item.get('post_format'))}: {title}>")
         else:
             signal_lines.append(f"{idx}. {title}")
     pack_lines = []
     for pack in top_packs:
         pack_lines.append(f"{pack['rank']}. {pack['title']} - {pack['preview_abs']}")
     return {
-        "text": f"Blob local digest ready: {len(top_signals)} signals, {len(top_packs)} post-ready packs.",
+        "text": f"{digest['brand_name']} local digest ready: {len(top_signals)} signals, {len(top_packs)} post-ready packs.",
         "blocks": [
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*Blob local digest ready*\nPrimary category: {digest['primary_category']}",
+                    "text": f"*{digest['brand_name']} local digest ready*\nPrimary category: {digest['primary_category']}",
                 },
             },
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": "*Outperformers / signals*\n" + ("\n".join(signal_lines) or "None found."),
+                    "text": "*Outperformers / signals*\n" + ("\n".join(signal_lines) or "None found after excluding seed posts."),
                 },
             },
             {
@@ -329,56 +535,103 @@ def slack_payload(digest: dict) -> dict:
     }
 
 
+def render_live_signal_card(base_dir: Path, item: dict, idx: int) -> str:
+    title = live_item_title(item)
+    source_link = (
+        f'<a class="button primary" href="{escape(item.get("url"))}">Open source post</a>'
+        if item.get("url") else
+        '<span class="button disabled">No source URL</span>'
+    )
+    meta = [
+        ("Format", format_label(item.get("post_format"))),
+        ("Views", item.get("views")),
+        ("Engagement", item.get("engagement")),
+        ("Freshness", item.get("freshness")),
+        ("Attribution", item.get("attribution")),
+    ]
+    meta_html = "".join(
+        f'<span><strong>{escape(label)}</strong>{escape(value or "unknown")}</span>'
+        for label, value in meta
+    )
+    return f"""
+    <article class="signal">
+      <div class="rank">#{idx}</div>
+      <div>
+        <p class="eyebrow">Live ranked {escape(format_label(item.get("post_format")).lower())}</p>
+        <h3>{escape(title)}</h3>
+        <div class="metric-grid">{meta_html}</div>
+        <div class="actions">
+          {source_link}
+          <a class="button" href="{href_from(base_dir, item.get("source"))}">source notes</a>
+        </div>
+      </div>
+    </article>
+    """
+
+
+def render_seed_signal_card(base_dir: Path, item: dict, idx: int) -> str:
+    return f"""
+    <article class="signal">
+      <div class="rank">#{idx}</div>
+      <div>
+        <p class="eyebrow">Seed signal</p>
+        <h3>{escape(item.get("title"))}</h3>
+        <p>{escape(item.get("why"))}</p>
+        <div class="actions">
+          <a class="button" href="{href_from(base_dir, item.get("source"))}">source report</a>
+        </div>
+      </div>
+    </article>
+    """
+
+
+def render_empty_card(message: str) -> str:
+    return f"""
+    <article class="signal empty">
+      <div class="rank">0</div>
+      <div>
+        <p class="eyebrow">No matches</p>
+        <h3>{escape(message)}</h3>
+      </div>
+    </article>
+    """
+
+
+def render_signal_sections(base_dir: Path, digest: dict) -> str:
+    if digest["outperformer_mode"] == "live_ranked_posts":
+        grouped = digest["outperformers_by_format"]
+        sections = [
+            ("Video Outperformers", grouped.get("videos") or [], "No non-seed video outperformers found."),
+            ("Carousel Outperformers", grouped.get("carousels") or [], "No non-seed carousel/photo outperformers found."),
+            ("Unknown Format", grouped.get("unknown") or [], "No unknown-format live outperformers found."),
+        ]
+        html_sections = []
+        for title, items, empty in sections:
+            cards = [
+                render_live_signal_card(base_dir, item, idx)
+                for idx, item in enumerate(items, start=1)
+            ] or [render_empty_card(empty)]
+            html_sections.append(f"""
+            <section class="subsection">
+              <h3>{escape(title)}</h3>
+              <div class="signals">{''.join(cards)}</div>
+            </section>
+            """)
+        return "".join(html_sections)
+
+    cards = [
+        render_seed_signal_card(base_dir, item, idx)
+        for idx, item in enumerate(digest["outperformers"], start=1)
+    ] or [render_empty_card("No seed signals found.")]
+    return f'<div class="signals">{"".join(cards)}</div>'
+
+
 def write_digest_html(path: Path, digest: dict) -> None:
     base_dir = path.parent
-    live_count = sum(1 for item in digest["outperformers"] if item.get("type") == "live_ranked_video" and item.get("url"))
-    signal_cards = []
-    for idx, item in enumerate(digest["outperformers"], start=1):
-        if item.get("type") == "live_ranked_video":
-            title = item.get("hook") or "Ranked video"
-            source_link = (
-                f'<a class="button primary" href="{escape(item.get("url"))}">Open source post</a>'
-                if item.get("url") else
-                '<span class="button disabled">No source URL</span>'
-            )
-            meta = [
-                ("Views", item.get("views")),
-                ("Engagement", item.get("engagement")),
-                ("Freshness", item.get("freshness")),
-                ("Attribution", item.get("attribution")),
-            ]
-            meta_html = "".join(
-                f'<span><strong>{escape(label)}</strong>{escape(value or "unknown")}</span>'
-                for label, value in meta
-            )
-            signal_cards.append(f"""
-            <article class="signal">
-              <div class="rank">#{idx}</div>
-              <div>
-                <p class="eyebrow">Live ranked source</p>
-                <h3>{escape(title)}</h3>
-                <div class="metric-grid">{meta_html}</div>
-                <div class="actions">
-                  {source_link}
-                  <a class="button" href="{href_from(base_dir, item.get("source"))}">source notes</a>
-                </div>
-              </div>
-            </article>
-            """)
-        else:
-            signal_cards.append(f"""
-            <article class="signal">
-              <div class="rank">#{idx}</div>
-              <div>
-                <p class="eyebrow">Seed signal</p>
-                <h3>{escape(item.get("title"))}</h3>
-                <p>{escape(item.get("why"))}</p>
-                <div class="actions">
-                  <a class="button" href="{href_from(base_dir, item.get("source"))}">source report</a>
-                </div>
-              </div>
-            </article>
-            """)
+    live_count = sum(1 for item in digest["outperformers"] if is_live_item(item) and item.get("url"))
+    seed_exclusion_count = len(digest.get("excluded_seed_rows", []))
+    keyword_filtered_count = digest.get("keyword_filtered_count", 0)
+    signal_sections = render_signal_sections(base_dir, digest)
 
     pack_cards = []
     for pack in digest["packs"]:
@@ -401,16 +654,16 @@ def write_digest_html(path: Path, digest: dict) -> None:
         """)
 
     live_note = (
-        f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included."
+        f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included after excluding {seed_exclusion_count} seed URL{'s' if seed_exclusion_count != 1 else ''}."
         if live_count else
-        "No live TikTok/Reels links in this run yet; these are seed signals until collection/manual URLs are added."
+        f"No non-seed live outperformers found in this run. {seed_exclusion_count} seed URL{'s were' if seed_exclusion_count != 1 else ' was'} excluded from ranking."
     )
     page = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blob Digest - {escape(digest['run_date'])}</title>
+  <title>{escape(digest['brand_name'])} Digest - {escape(digest['run_date'])}</title>
   <style>
     :root {{
       color-scheme: light;
@@ -460,6 +713,8 @@ def write_digest_html(path: Path, digest: dict) -> None:
     }}
     strong {{ display: block; color: var(--ink); margin-bottom: 3px; }}
     .section {{ margin-top: 28px; }}
+    .subsection {{ margin-top: 18px; }}
+    .subsection h3 {{ margin-bottom: 10px; }}
     .signals {{
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
@@ -471,6 +726,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
       gap: 14px;
       padding: 16px;
     }}
+    .signal.empty {{ opacity: 0.75; }}
     .rank {{
       width: 44px;
       height: 44px;
@@ -536,7 +792,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
 </head>
 <body>
   <header>
-    <h1>Blob Local Digest</h1>
+    <h1>{escape(digest['brand_name'])} Local Digest</h1>
     <p>{escape(digest['primary_category'])}</p>
   </header>
   <main>
@@ -547,6 +803,8 @@ def write_digest_html(path: Path, digest: dict) -> None:
         <span><strong>Date</strong>{escape(digest['run_date'])}</span>
         <span><strong>Signal mode</strong>{escape(digest['outperformer_mode'])}</span>
         <span><strong>Signals</strong>{len(digest['outperformers'])}</span>
+        <span><strong>Seed URLs excluded</strong>{seed_exclusion_count}</span>
+        <span><strong>Off-niche filtered</strong>{keyword_filtered_count}</span>
         <span><strong>Packs</strong>{len(digest['packs'])}</span>
       </div>
       <div class="actions">
@@ -557,7 +815,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
     </section>
     <section class="section">
       <h2>Outperformers / Signals</h2>
-      <div class="signals">{''.join(signal_cards)}</div>
+      {signal_sections}
     </section>
     <section class="section">
       <h2>Post-Ready Packs</h2>
@@ -577,7 +835,20 @@ def main() -> None:
     parser.add_argument("--collection-status", help="Collection status markdown. Defaults to trends/<run date>-collection-status.md.")
     parser.add_argument("--competitors-dir", default=str(DEFAULT_TRENDWATCH / "competitors"))
     parser.add_argument("--out-dir", default=str(DEFAULT_READY_LATEST))
+    parser.add_argument("--brand-name", default="Blob")
     parser.add_argument("--primary-category", default="productivity / screen time / self-improvement")
+    parser.add_argument(
+        "--seed-url-file",
+        action="append",
+        default=[],
+        help="URL file whose posts are examples to exclude from outperformer rankings. Repeatable.",
+    )
+    parser.add_argument(
+        "--include-keyword",
+        action="append",
+        default=[],
+        help="Only keep live ranked rows whose caption/source/url contains this keyword. Repeatable or comma-separated.",
+    )
     parser.add_argument("--top-outperformers", type=int, default=8)
     parser.add_argument("--top-packs", type=int, default=5)
     args = parser.parse_args()
@@ -601,20 +872,42 @@ def main() -> None:
     assert trend_report and collection_status and competitors_dir and out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    mode, outperformers = collect_outperformers(trend_report, competitors_dir, args.top_outperformers)
+    seed_url_files = [
+        resolve_repo_path(path)
+        for path in args.seed_url_file
+    ]
+    seed_url_files = [path for path in seed_url_files if path is not None]
+    seed_urls = load_seed_urls(seed_url_files)
+    include_keywords = normalize_keywords(args.include_keyword)
+
+    mode, outperformers, excluded_seed_rows, keyword_filtered_count = collect_outperformers(
+        trend_report,
+        competitors_dir,
+        args.top_outperformers,
+        seed_urls,
+        include_keywords,
+    )
     packs = collect_packs(run_manifest, args.top_packs)
     review_page = REPO_ROOT / (run_manifest.get("review_dir") or rel(DEFAULT_READY_LATEST)) / "index.html"
+    grouped = group_outperformers_by_format(outperformers)
     digest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_date": run_date,
+        "brand_name": args.brand_name,
         "primary_category": args.primary_category,
         "outperformer_mode": mode,
+        "seed_url_files": [rel(path) for path in seed_url_files],
+        "seed_url_count": len(seed_urls),
+        "excluded_seed_rows": excluded_seed_rows,
+        "include_keywords": include_keywords,
+        "keyword_filtered_count": keyword_filtered_count,
         "run_manifest": rel(run_manifest_path),
         "trend_report": rel(trend_report),
         "collection_status": rel(collection_status),
         "review_page": rel(review_page),
         "review_page_abs": str(review_page),
         "outperformers": outperformers,
+        "outperformers_by_format": grouped,
         "packs": packs,
     }
 
@@ -629,9 +922,14 @@ def main() -> None:
 
     c.emit({
         "run_date": run_date,
+        "brand_name": args.brand_name,
         "primary_category": args.primary_category,
         "outperformer_mode": mode,
         "outperformers_count": len(outperformers),
+        "video_outperformers_count": len(grouped["videos"]),
+        "carousel_outperformers_count": len(grouped["carousels"]),
+        "seed_urls_excluded_count": len(excluded_seed_rows),
+        "keyword_filtered_count": keyword_filtered_count,
         "packs_count": len(packs),
         "digest_markdown": rel(markdown_path),
         "digest_html": rel(html_path),

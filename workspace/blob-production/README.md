@@ -24,7 +24,17 @@ Then write the local digest:
 ```bash
 /Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
   tools/blob_digest.py \
-  --primary-category "productivity / screen time / self-improvement"
+  --run-manifest workspace/blob-production/ready/latest/latest-run.json \
+  --trend-report workspace/blob-trendwatch/trends/2026-07-08.md \
+  --collection-status workspace/blob-trendwatch/trends/2026-07-08-discovery-collection-status.md \
+  --competitors-dir workspace/blob-trendwatch/competitors \
+  --out-dir workspace/blob-production/ready/latest \
+  --brand-name Blob \
+  --primary-category "productivity / screen time / self-improvement" \
+  --seed-url-file workspace/blob-production/manual-urls/urls.txt \
+  --include-keyword "doomscroll,doom scroll,scrolling,screen time,phone addiction,phone,attention,dopamine,focus,productivity,productive,self improvement,selfimprovement,brain,neuroplasticity,routine,morning routine,organized,organised,rewire,deep work,discipline,things to do instead" \
+  --top-outperformers 12 \
+  --top-packs 5
 ```
 
 That writes:
@@ -34,7 +44,7 @@ That writes:
 - `workspace/blob-production/ready/latest/digest.json`
 - `workspace/blob-production/ready/latest/slack-payload.json`
 
-Open `digest.html` first when you want the surfaced dashboard: outperformers/signals, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
+Open `digest.html` first when you want the surfaced dashboard: non-seed outperformers split into video and carousel/photo sections, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Seed URL files are treated as examples to exclude from ranking, not as outperformers. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
 
 For layout-only testing without photo-bank images, add `--allow-placeholder-images`.
 
@@ -67,6 +77,22 @@ python3 tools/blob_trendwatch_pass.py \
   --handle onesecapp \
   --handle screenzenapp \
   --count 30
+```
+
+For seed-post discovery, use the seed examples only to choose accounts to mine, then exclude those seed URLs in the digest:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_trendwatch_pass.py \
+  --workspace workspace/blob-trendwatch \
+  --handle helainezhao \
+  --handle neilcousins \
+  --handle kayliaee \
+  --handle lissaapj \
+  --count 30 \
+  --top 12 \
+  --force-ytdlp \
+  --date 2026-07-08-discovery
 ```
 
 If a handle is wrong or scraping fails, use manual URLs:
