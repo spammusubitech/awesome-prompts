@@ -9,10 +9,14 @@ file-shaped preview so the message can be reviewed before a webhook is wired.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
+import mimetypes
 import os
 import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -318,6 +322,108 @@ def group_outperformers_by_format(outperformers: list[dict]) -> dict[str, list[d
     return grouped
 
 
+def cache_key_for_url(url: str) -> str:
+    return hashlib.sha256(canonical_url(url).encode("utf-8")).hexdigest()[:20]
+
+
+def extension_for_url(url: str, content_type: str | None = None) -> str:
+    if content_type:
+        guess = mimetypes.guess_extension(content_type.split(";", 1)[0].strip())
+        if guess:
+            return ".jpg" if guess == ".jpe" else guess
+    suffix = Path(urlsplit(url).path).suffix.lower()
+    if suffix in {".jpg", ".jpeg", ".png", ".webp"}:
+        return suffix
+    return ".jpg"
+
+
+def best_thumbnail_url(info: dict) -> str | None:
+    direct = info.get("thumbnail")
+    if direct:
+        return direct
+    thumbnails = info.get("thumbnails") or []
+    if not isinstance(thumbnails, list):
+        return None
+    candidates = [
+        item for item in thumbnails
+        if isinstance(item, dict) and item.get("url")
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item.get("height") or 0, item.get("width") or 0), reverse=True)
+    return candidates[0]["url"]
+
+
+def fetch_cached_thumbnail(url: str, cache_dir: Path) -> dict:
+    key = cache_key_for_url(url)
+    existing = sorted(cache_dir.glob(f"{key}.*"))
+    existing = [path for path in existing if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}]
+    if existing:
+        return {"ok": True, "path": existing[0], "cached": True}
+
+    try:
+        from yt_dlp import YoutubeDL
+    except ImportError as exc:
+        return {"ok": False, "error": f"yt-dlp unavailable: {exc}"}
+
+    try:
+        with YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as ydl:
+            info = ydl.extract_info(url, download=False)
+        thumbnail_url = best_thumbnail_url(info)
+        if not thumbnail_url:
+            return {"ok": False, "error": "No thumbnail URL in metadata."}
+        request = urllib.request.Request(
+            thumbnail_url,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            blob = response.read()
+            ext = extension_for_url(thumbnail_url, response.headers.get("Content-Type"))
+        out_path = cache_dir / f"{key}{ext}"
+        out_path.write_bytes(blob)
+        return {
+            "ok": True,
+            "path": out_path,
+            "thumbnail_source_url": thumbnail_url,
+            "cached": False,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def attach_thumbnails(outperformers: list[dict], cache_dir: Path, jobs: int) -> dict:
+    live_items = [
+        item for item in outperformers
+        if is_live_item(item) and item.get("url")
+    ]
+    if not live_items:
+        return {"attempted": 0, "cached_or_fetched": 0, "failed": 0}
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    summary = {"attempted": len(live_items), "cached_or_fetched": 0, "failed": 0}
+    max_workers = max(1, min(jobs, len(live_items)))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {
+            executor.submit(fetch_cached_thumbnail, item["url"], cache_dir): item
+            for item in live_items
+        }
+        for future in as_completed(futures):
+            item = futures[future]
+            result = future.result()
+            if result.get("ok") and result.get("path"):
+                path = result["path"]
+                item["thumbnail"] = rel(path)
+                item["thumbnail_abs"] = str(path)
+                item["thumbnail_cached"] = result.get("cached", False)
+                if result.get("thumbnail_source_url"):
+                    item["thumbnail_source_url"] = result["thumbnail_source_url"]
+                summary["cached_or_fetched"] += 1
+            else:
+                item["thumbnail_error"] = result.get("error", "Unknown thumbnail fetch error.")
+                summary["failed"] += 1
+    return summary
+
+
 def first_caption_line(path: Path) -> str:
     text = read_text(path).strip()
     if not text:
@@ -386,6 +492,7 @@ def extend_live_item_markdown(lines: list[str], idx: int, item: dict) -> None:
     lines.extend([
         f"### {idx}. {live_item_title(item)}",
         f"- **Format**: {format_label(item.get('post_format'))}",
+        f"- **Thumbnail**: `{item.get('thumbnail_abs') or item.get('thumbnail') or item.get('thumbnail_error', '')}`",
         f"- **URL**: {item.get('url', '')}",
         f"- **Views**: {item.get('views', '')}",
         f"- **Engagement**: {item.get('engagement', '')}",
@@ -406,6 +513,7 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
         f"- **Signal mode**: {digest['outperformer_mode']}",
         f"- **Seed URLs excluded**: {len(digest.get('excluded_seed_rows', []))}",
         f"- **Off-niche rows filtered**: {digest.get('keyword_filtered_count', 0)}",
+        f"- **Thumbnails cached/fetched**: {(digest.get('thumbnail_summary') or {}).get('cached_or_fetched', 0)}",
         f"- **Review dashboard**: `{digest['review_page_abs']}`",
         "",
     ]
@@ -542,6 +650,16 @@ def render_live_signal_card(base_dir: Path, item: dict, idx: int) -> str:
         if item.get("url") else
         '<span class="button disabled">No source URL</span>'
     )
+    thumbnail = item.get("thumbnail")
+    thumb_html = (
+        f"""
+        <a class="source-thumb" href="{escape(item.get("url"))}">
+          <img src="{href_from(base_dir, thumbnail)}" alt="{escape(title)} source thumbnail">
+        </a>
+        """
+        if thumbnail else
+        ""
+    )
     meta = [
         ("Format", format_label(item.get("post_format"))),
         ("Views", item.get("views")),
@@ -555,6 +673,7 @@ def render_live_signal_card(base_dir: Path, item: dict, idx: int) -> str:
     )
     return f"""
     <article class="signal">
+      {thumb_html}
       <div class="rank">#{idx}</div>
       <div>
         <p class="eyebrow">Live ranked {escape(format_label(item.get("post_format")).lower())}</p>
@@ -631,6 +750,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
     live_count = sum(1 for item in digest["outperformers"] if is_live_item(item) and item.get("url"))
     seed_exclusion_count = len(digest.get("excluded_seed_rows", []))
     keyword_filtered_count = digest.get("keyword_filtered_count", 0)
+    thumbnail_summary = digest.get("thumbnail_summary") or {}
     signal_sections = render_signal_sections(base_dir, digest)
 
     pack_cards = []
@@ -727,6 +847,23 @@ def write_digest_html(path: Path, digest: dict) -> None:
       padding: 16px;
     }}
     .signal.empty {{ opacity: 0.75; }}
+    .source-thumb {{
+      grid-column: 1 / -1;
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-height: 520px;
+      overflow: hidden;
+      border-radius: 8px;
+      background: #eee;
+      border: 1px solid var(--line);
+    }}
+    .source-thumb img {{
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+    }}
     .rank {{
       width: 44px;
       height: 44px;
@@ -805,6 +942,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
         <span><strong>Signals</strong>{len(digest['outperformers'])}</span>
         <span><strong>Seed URLs excluded</strong>{seed_exclusion_count}</span>
         <span><strong>Off-niche filtered</strong>{keyword_filtered_count}</span>
+        <span><strong>Thumbnails</strong>{escape(thumbnail_summary.get('cached_or_fetched', 0))}/{escape(thumbnail_summary.get('attempted', 0))}</span>
         <span><strong>Packs</strong>{len(digest['packs'])}</span>
       </div>
       <div class="actions">
@@ -849,6 +987,16 @@ def main() -> None:
         default=[],
         help="Only keep live ranked rows whose caption/source/url contains this keyword. Repeatable or comma-separated.",
     )
+    parser.add_argument(
+        "--fetch-thumbnails",
+        action="store_true",
+        help="Fetch and cache poster thumbnails for final live outperformers.",
+    )
+    parser.add_argument(
+        "--thumbnail-cache-dir",
+        help="Where to cache source thumbnails. Defaults to <out-dir>/live-thumbnails.",
+    )
+    parser.add_argument("--thumbnail-jobs", type=int, default=6)
     parser.add_argument("--top-outperformers", type=int, default=8)
     parser.add_argument("--top-packs", type=int, default=5)
     args = parser.parse_args()
@@ -889,6 +1037,11 @@ def main() -> None:
     )
     packs = collect_packs(run_manifest, args.top_packs)
     review_page = REPO_ROOT / (run_manifest.get("review_dir") or rel(DEFAULT_READY_LATEST)) / "index.html"
+    thumbnail_cache_dir = resolve_repo_path(args.thumbnail_cache_dir, out_dir / "live-thumbnails")
+    thumbnail_summary = {"attempted": 0, "cached_or_fetched": 0, "failed": 0}
+    if args.fetch_thumbnails:
+        assert thumbnail_cache_dir is not None
+        thumbnail_summary = attach_thumbnails(outperformers, thumbnail_cache_dir, args.thumbnail_jobs)
     grouped = group_outperformers_by_format(outperformers)
     digest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -901,6 +1054,8 @@ def main() -> None:
         "excluded_seed_rows": excluded_seed_rows,
         "include_keywords": include_keywords,
         "keyword_filtered_count": keyword_filtered_count,
+        "thumbnail_cache_dir": rel(thumbnail_cache_dir),
+        "thumbnail_summary": thumbnail_summary,
         "run_manifest": rel(run_manifest_path),
         "trend_report": rel(trend_report),
         "collection_status": rel(collection_status),
@@ -930,6 +1085,7 @@ def main() -> None:
         "carousel_outperformers_count": len(grouped["carousels"]),
         "seed_urls_excluded_count": len(excluded_seed_rows),
         "keyword_filtered_count": keyword_filtered_count,
+        "thumbnail_summary": thumbnail_summary,
         "packs_count": len(packs),
         "digest_markdown": rel(markdown_path),
         "digest_html": rel(html_path),

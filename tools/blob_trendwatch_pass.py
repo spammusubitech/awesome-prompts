@@ -18,6 +18,7 @@ import argparse
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -308,6 +309,7 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=30)
     parser.add_argument("--comments", type=int, default=0)
     parser.add_argument("--top", type=int, default=10)
+    parser.add_argument("--jobs", type=int, default=4, help="Parallel account collection jobs.")
     parser.add_argument("--force-ytdlp", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Only show what would be collected.")
     parser.add_argument("--date", default=date.today().isoformat())
@@ -345,6 +347,7 @@ def main() -> None:
         "count": args.count,
         "comments": args.comments,
         "top": args.top,
+        "jobs": args.jobs,
     }
     if args.dry_run:
         report = write_status_report(workspace, args.date, [
@@ -354,8 +357,21 @@ def main() -> None:
         c.emit({"dry_run": True, "planned": planned, "status_report": rel(report)})
 
     results: list[dict] = []
-    for handle in handles:
-        results.append(collect_handle(handle, args, workspace))
+    if handles:
+        if args.jobs <= 1 or len(handles) == 1:
+            for handle in handles:
+                results.append(collect_handle(handle, args, workspace))
+        else:
+            ordered_results: list[dict | None] = [None] * len(handles)
+            max_workers = min(args.jobs, len(handles))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(collect_handle, handle, args, workspace): idx
+                    for idx, handle in enumerate(handles)
+                }
+                for future in as_completed(futures):
+                    ordered_results[futures[future]] = future.result()
+            results.extend(result for result in ordered_results if result is not None)
     if manual_file:
         if not manual_file.exists():
             results.append({

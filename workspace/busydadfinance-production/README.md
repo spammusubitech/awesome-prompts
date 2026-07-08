@@ -39,11 +39,13 @@ If live account/manual URL pulls exist, refresh the digest with seed exclusion a
   --primary-category "personal finance / early retirement / investing / parent money" \
   --seed-url-file workspace/busydadfinance-production/manual-urls/urls.txt \
   --include-keyword "finance,personalfinance,financetok,money,budget,budgeting,invest,investing,saving,savings,debt,credit,retirement,retire,fire,financial,rich,wealth,income,portfolio,mortgage,card,underconsumption,daycare,family,kid,parent,child" \
+  --fetch-thumbnails \
+  --thumbnail-jobs 6 \
   --top-outperformers 12 \
   --top-packs 5
 ```
 
-Open `digest.html` first. It surfaces non-seed outperformer signals split into video and carousel/photo sections, actual TikTok/Reels/Shorts links when live URLs exist, and the post-ready packs with contact-sheet previews.
+Open `digest.html` first. It surfaces non-seed outperformer signals split into video and carousel/photo sections, cached source thumbnails, actual TikTok/Reels/Shorts links when live URLs exist, and the post-ready packs with contact-sheet previews.
 
 ## Seed-Post Discovery
 
@@ -59,6 +61,7 @@ Use seed posts as examples for accounts/topics to mine, not as the final outperf
   --handle dollarswithdrew \
   --count 30 \
   --top 12 \
+  --jobs 4 \
   --force-ytdlp \
   --date 2026-07-08-discovery
 ```

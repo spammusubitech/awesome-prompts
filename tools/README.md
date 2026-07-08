@@ -25,6 +25,7 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 |---|---|---|---|
 | [`tiktok_account.py`](tiktok_account.py) | net | Pull an account's recent videos + stats (+ top comments). TikTokApi → yt-dlp fallback. | `--handle --count --comments` |
 | [`video_metadata.py`](video_metadata.py) | net | Universal single-URL metadata (TikTok/IG/YT). The always-works fallback. | `--url` / `--url-file` |
+| [`blob_trendwatch_pass.py`](blob_trendwatch_pass.py) | net | Mine seed-adjacent accounts/manual URLs into ranked competitor reports for digesting. | `--handle --manual-url-file --count --jobs --top` |
 
 ### Analyze — turn data into signal (offline core)
 | Tool | Type | One-liner | Key flags |
@@ -45,7 +46,7 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 | [`blob_carousel_briefs.py`](blob_carousel_briefs.py) | offline | Blob-specific idea → 7-slide carousel markdown/JSON specs with mixed CTA support. | `--ideas-file --limit --cta-policy` |
 | [`blob_render_carousel.py`](blob_render_carousel.py) | offline | Render Blob carousel JSON specs to native TikTok-style 1080×1920 PNG slides using local photo banks. | `--spec/--in-dir --hook-bank --image-bank --style native` |
 | [`blob_make_pack.py`](blob_make_pack.py) | offline | One-command Blob production pack: latest ideas → specs → rendered slides → `ready/latest/index.html` review dashboard. | `--ideas-file --limit --date` |
-| [`blob_digest.py`](blob_digest.py) | offline | Surface non-seed outperformer signals split by video vs carousel/photo, plus post-ready packs in HTML/Markdown/JSON and a Slack-shaped payload preview. | `--run-manifest --seed-url-file --include-keyword` |
+| [`blob_digest.py`](blob_digest.py) | offline | Surface non-seed outperformer signals split by video vs carousel/photo, cached source thumbnails, post-ready packs, and a Slack-shaped payload preview. | `--run-manifest --seed-url-file --include-keyword --fetch-thumbnails --thumbnail-jobs` |
 | [`busydadfinance_make_pack.py`](busydadfinance_make_pack.py) | offline | One-command Busydadfinance seed pack: finance/parent signals → rendered carousel packs → HTML digest. | `--date --limit` |
 | [`gen_video.py`](gen_video.py) | net·key | Kling (fal.ai) image→video clip. | `--image --prompt --duration` |
 | [`caption_composite.py`](caption_composite.py) | offline | Composite caption text onto a photo with platform-safe margins (PIL). Free, re-renderable. | `--image --text --position --box` |

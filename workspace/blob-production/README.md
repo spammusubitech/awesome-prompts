@@ -33,6 +33,8 @@ Then write the local digest:
   --primary-category "productivity / screen time / self-improvement" \
   --seed-url-file workspace/blob-production/manual-urls/urls.txt \
   --include-keyword "doomscroll,doom scroll,scrolling,screen time,phone addiction,phone,attention,dopamine,focus,productivity,productive,self improvement,selfimprovement,brain,neuroplasticity,routine,morning routine,organized,organised,rewire,deep work,discipline,things to do instead" \
+  --fetch-thumbnails \
+  --thumbnail-jobs 6 \
   --top-outperformers 12 \
   --top-packs 5
 ```
@@ -44,7 +46,7 @@ That writes:
 - `workspace/blob-production/ready/latest/digest.json`
 - `workspace/blob-production/ready/latest/slack-payload.json`
 
-Open `digest.html` first when you want the surfaced dashboard: non-seed outperformers split into video and carousel/photo sections, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Seed URL files are treated as examples to exclude from ranking, not as outperformers. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
+Open `digest.html` first when you want the surfaced dashboard: non-seed outperformers split into video and carousel/photo sections, cached source thumbnails, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Seed URL files are treated as examples to exclude from ranking, not as outperformers. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
 
 For layout-only testing without photo-bank images, add `--allow-placeholder-images`.
 
@@ -91,6 +93,7 @@ For seed-post discovery, use the seed examples only to choose accounts to mine, 
   --handle lissaapj \
   --count 30 \
   --top 12 \
+  --jobs 4 \
   --force-ytdlp \
   --date 2026-07-08-discovery
 ```
