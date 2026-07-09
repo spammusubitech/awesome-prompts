@@ -33,6 +33,7 @@ Then write the local digest:
   --primary-category "productivity / screen time / self-improvement" \
   --seed-url-file workspace/blob-production/manual-urls/urls.txt \
   --include-keyword "doomscroll,doom scroll,scrolling,screen time,phone addiction,phone,attention,dopamine,focus,productivity,productive,self improvement,selfimprovement,brain,neuroplasticity,routine,morning routine,organized,organised,rewire,deep work,discipline,things to do instead" \
+  --max-per-account 2 \
   --fetch-thumbnails \
   --thumbnail-jobs 6 \
   --top-outperformers 12 \
@@ -46,7 +47,7 @@ That writes:
 - `workspace/blob-production/ready/latest/digest.json`
 - `workspace/blob-production/ready/latest/slack-payload.json`
 
-Open `digest.html` first when you want the surfaced dashboard: non-seed outperformers split into video and carousel/photo sections, cached source thumbnails, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Seed URL files are treated as examples to exclude from ranking, not as outperformers. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
+Open `digest.html` first when you want the surfaced dashboard: non-seed outperformers split into video and carousel/photo sections, cached source thumbnails, actual TikTok/Reels/Shorts links when live URLs exist, and post-ready packs with contact-sheet previews. Seed URL files are treated as examples to exclude from ranking; by default, rows from the same seed accounts are excluded too, and eligible rows are capped with `--max-per-account`. Use `--include-seed-accounts` only for QA/debugging. Open `digest.md` when you want the fastest text summary. Open the review dashboard when you want to inspect preview sheets, individual slide PNGs, captions, image prompts, and source specs.
 
 For layout-only testing without photo-bank images, add `--allow-placeholder-images`.
 
@@ -81,7 +82,7 @@ python3 tools/blob_trendwatch_pass.py \
   --count 30
 ```
 
-For seed-post discovery, use the seed examples only to choose accounts to mine, then exclude those seed URLs in the digest:
+For seed-post discovery, use the seed examples only to choose adjacent accounts/topics to mine, then exclude those seed URLs and seed accounts in the digest:
 
 ```bash
 /Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \

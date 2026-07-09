@@ -120,6 +120,20 @@ def canonical_url(url: str | None) -> str:
     ))
 
 
+def account_from_url(url: str | None) -> str:
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return ""
+    host = parts.netloc.lower()
+    segments = [segment for segment in parts.path.split("/") if segment]
+    if "tiktok.com" in host and segments:
+        first = segments[0]
+        if first.startswith("@"):
+            return first[1:].lower()
+    return ""
+
+
 def post_format_from_url(url: str | None) -> str:
     try:
         parts = urlsplit(url or "")
@@ -159,8 +173,9 @@ def format_label(post_format: str | None) -> str:
     return labels.get(post_format or "unknown", "Unknown format")
 
 
-def load_seed_urls(paths: list[Path]) -> set[str]:
-    seeds: set[str] = set()
+def load_seed_context(paths: list[Path]) -> tuple[set[str], set[str]]:
+    seed_urls: set[str] = set()
+    seed_accounts: set[str] = set()
     for path in paths:
         if not path.exists():
             continue
@@ -168,8 +183,11 @@ def load_seed_urls(paths: list[Path]) -> set[str]:
             value = line.strip()
             if not value or value.startswith("#"):
                 continue
-            seeds.add(canonical_url(value))
-    return seeds
+            seed_urls.add(canonical_url(value))
+            account = account_from_url(value)
+            if account:
+                seed_accounts.add(account)
+    return seed_urls, seed_accounts
 
 
 def parse_metric(value: str | None) -> float:
@@ -218,20 +236,46 @@ def matches_keywords(item: dict, keywords: list[str]) -> bool:
     return any(keyword in haystack for keyword in keywords)
 
 
+def apply_account_cap(rows: list[dict], limit: int, max_per_account: int) -> tuple[list[dict], list[dict], list[dict]]:
+    if max_per_account <= 0:
+        return rows[:limit], [], rows[limit:]
+    selected: list[dict] = []
+    account_capped: list[dict] = []
+    overflow: list[dict] = []
+    counts: dict[str, int] = {}
+    for idx, item in enumerate(rows):
+        account = item.get("account") or item.get("source") or "unknown"
+        if counts.get(account, 0) >= max_per_account:
+            account_capped.append(item)
+            continue
+        selected.append(item)
+        counts[account] = counts.get(account, 0) + 1
+        if len(selected) >= limit:
+            overflow.extend(rows[idx + 1:])
+            break
+    return selected, account_capped, overflow
+
+
 def parse_ranked_tables(
     competitors_dir: Path,
     limit: int,
     seed_urls: set[str] | None = None,
+    seed_accounts: set[str] | None = None,
+    exclude_seed_accounts: bool = True,
+    max_per_account: int = 2,
     include_keywords: list[str] | None = None,
-) -> tuple[list[dict], list[dict], int]:
+) -> tuple[list[dict], list[dict], list[dict], int, int, int]:
     if not competitors_dir.exists():
-        return [], [], 0
+        return [], [], [], 0, 0, 0
 
     rows: list[dict] = []
-    excluded: list[dict] = []
+    excluded_seed_urls: list[dict] = []
+    excluded_seed_accounts: list[dict] = []
     keyword_filtered = 0
     seed_urls = seed_urls or set()
+    seed_accounts = seed_accounts or set()
     include_keywords = include_keywords or []
+    live_candidate_count = 0
     for path in sorted(competitors_dir.glob("*.md")):
         lines = path.read_text(encoding="utf-8").splitlines()
         table_header: list[str] | None = None
@@ -249,8 +293,10 @@ def parse_ranked_tables(
                 continue
             data = dict(zip(table_header, cells))
             url = data.get("url", "")
+            account = account_from_url(url)
             item = {
                 "source": rel(path),
+                "account": account,
                 "rank": data.get("rank", ""),
                 "date": data.get("date", ""),
                 "url": url,
@@ -264,15 +310,27 @@ def parse_ranked_tables(
                 "why": "Ranked source from the local competitor/manual URL table.",
                 "type": "live_ranked_post",
             }
+            live_candidate_count += 1
             if item["canonical_url"] in seed_urls:
-                excluded.append(item)
+                excluded_seed_urls.append(item)
+                continue
+            if exclude_seed_accounts and account and account in seed_accounts:
+                excluded_seed_accounts.append(item)
                 continue
             if not matches_keywords(item, include_keywords):
                 keyword_filtered += 1
                 continue
             rows.append(item)
     rows.sort(key=row_sort_key, reverse=True)
-    return rows[:limit], excluded, keyword_filtered
+    selected_rows, capped_rows, _overflow_rows = apply_account_cap(rows, limit, max_per_account)
+    return (
+        selected_rows,
+        excluded_seed_urls,
+        excluded_seed_accounts,
+        keyword_filtered,
+        len(capped_rows),
+        live_candidate_count,
+    )
 
 
 def collect_outperformers(
@@ -280,16 +338,38 @@ def collect_outperformers(
     competitors_dir: Path,
     limit: int,
     seed_urls: set[str],
+    seed_accounts: set[str],
+    exclude_seed_accounts: bool,
+    max_per_account: int,
     include_keywords: list[str],
-) -> tuple[str, list[dict], list[dict], int]:
-    live_rows, excluded_seed_rows, keyword_filtered = parse_ranked_tables(
+) -> tuple[str, list[dict], dict]:
+    (
+        live_rows,
+        excluded_seed_rows,
+        excluded_seed_account_rows,
+        keyword_filtered,
+        account_capped_count,
+        live_candidate_count,
+    ) = parse_ranked_tables(
         competitors_dir,
         limit,
         seed_urls,
+        seed_accounts,
+        exclude_seed_accounts,
+        max_per_account,
         include_keywords,
     )
+    stats = {
+        "excluded_seed_rows": excluded_seed_rows,
+        "excluded_seed_account_rows": excluded_seed_account_rows,
+        "keyword_filtered_count": keyword_filtered,
+        "account_capped_count": account_capped_count,
+        "live_candidate_count": live_candidate_count,
+    }
     if live_rows:
-        return "live_ranked_posts", live_rows, excluded_seed_rows, keyword_filtered
+        return "live_ranked_posts", live_rows, stats
+    if live_candidate_count:
+        return "no_eligible_live_posts", [], stats
 
     markdown = read_text(trend_report)
     patterns = parse_numbered_items(markdown_section(markdown, "Target Patterns To Mine"))
@@ -310,7 +390,7 @@ def collect_outperformers(
             "why": "Hook formula to test in the productivity / screen-time niche.",
             "source": rel(trend_report),
         })
-    return "seed_patterns", seed_items[:limit], excluded_seed_rows, keyword_filtered
+    return "seed_patterns", seed_items[:limit], stats
 
 
 def group_outperformers_by_format(outperformers: list[dict]) -> dict[str, list[dict]]:
@@ -491,6 +571,7 @@ def live_item_title(item: dict) -> str:
 def extend_live_item_markdown(lines: list[str], idx: int, item: dict) -> None:
     lines.extend([
         f"### {idx}. {live_item_title(item)}",
+        f"- **Account**: @{item.get('account') or 'unknown'}",
         f"- **Format**: {format_label(item.get('post_format'))}",
         f"- **Thumbnail**: `{item.get('thumbnail_abs') or item.get('thumbnail') or item.get('thumbnail_error', '')}`",
         f"- **URL**: {item.get('url', '')}",
@@ -512,13 +593,16 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
         f"- **Generated at**: {digest['generated_at']}",
         f"- **Signal mode**: {digest['outperformer_mode']}",
         f"- **Seed URLs excluded**: {len(digest.get('excluded_seed_rows', []))}",
+        f"- **Seed account rows excluded**: {len(digest.get('excluded_seed_account_rows', []))}",
+        f"- **Max per account**: {digest.get('max_per_account')}",
+        f"- **Account-capped rows**: {digest.get('account_capped_count', 0)}",
         f"- **Off-niche rows filtered**: {digest.get('keyword_filtered_count', 0)}",
         f"- **Thumbnails cached/fetched**: {(digest.get('thumbnail_summary') or {}).get('cached_or_fetched', 0)}",
         f"- **Review dashboard**: `{digest['review_page_abs']}`",
         "",
     ]
 
-    if digest["outperformer_mode"] == "live_ranked_posts":
+    if digest["outperformer_mode"] in {"live_ranked_posts", "no_eligible_live_posts"}:
         grouped = digest["outperformers_by_format"]
         sections = [
             ("Video Outperformers", grouped.get("videos") or [], "No non-seed video outperformers found in this run."),
@@ -532,6 +616,11 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
                     extend_live_item_markdown(lines, idx, item)
             else:
                 lines.extend([empty, ""])
+        if digest["outperformer_mode"] == "no_eligible_live_posts":
+            lines.extend([
+                "The collection did find live ranked rows, but none survived seed-account exclusion, niche filtering, and account diversity limits.",
+                "",
+            ])
     else:
         lines.extend([
             "## Seed Signals",
@@ -561,6 +650,22 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
         for idx, item in enumerate(digest["excluded_seed_rows"], start=1):
             lines.extend([
                 f"{idx}. {item.get('url', '')}",
+                f"   - Account: @{item.get('account') or 'unknown'}",
+                f"   - Format: {format_label(item.get('post_format'))}",
+                f"   - Source: `{item.get('source', '')}`",
+            ])
+        lines.append("")
+
+    if digest.get("excluded_seed_account_rows"):
+        lines.extend([
+            "## Seed Account Rows Excluded",
+            "",
+            "These came from the same creator accounts as the seed examples. They are useful for pattern study, but not counted as fresh outperformers.",
+            "",
+        ])
+        for idx, item in enumerate(digest["excluded_seed_account_rows"], start=1):
+            lines.extend([
+                f"{idx}. @{item.get('account') or 'unknown'} - {item.get('url', '')}",
                 f"   - Format: {format_label(item.get('post_format'))}",
                 f"   - Source: `{item.get('source', '')}`",
             ])
@@ -602,14 +707,15 @@ def slack_payload(digest: dict) -> dict:
     for idx, item in enumerate(top_signals, start=1):
         title = item.get("title") or item.get("hook") or item.get("url") or "Signal"
         if is_live_item(item) and item.get("url"):
-            signal_lines.append(f"{idx}. <{item['url']}|{format_label(item.get('post_format'))}: {title}>")
+            account = f"@{item.get('account')}: " if item.get("account") else ""
+            signal_lines.append(f"{idx}. <{item['url']}|{account}{format_label(item.get('post_format'))}: {title}>")
         else:
             signal_lines.append(f"{idx}. {title}")
     pack_lines = []
     for pack in top_packs:
         pack_lines.append(f"{pack['rank']}. {pack['title']} - {pack['preview_abs']}")
     return {
-        "text": f"{digest['brand_name']} local digest ready: {len(top_signals)} signals, {len(top_packs)} post-ready packs.",
+        "text": f"{digest['brand_name']} local digest ready: {len(top_signals)} eligible signals, {len(top_packs)} post-ready packs.",
         "blocks": [
             {
                 "type": "section",
@@ -622,7 +728,7 @@ def slack_payload(digest: dict) -> dict:
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": "*Outperformers / signals*\n" + ("\n".join(signal_lines) or "None found after excluding seed posts."),
+                    "text": "*Outperformers / signals*\n" + ("\n".join(signal_lines) or "None found after excluding seed posts/accounts and applying account diversity caps."),
                 },
             },
             {
@@ -661,6 +767,7 @@ def render_live_signal_card(base_dir: Path, item: dict, idx: int) -> str:
         ""
     )
     meta = [
+        ("Account", f"@{item.get('account')}" if item.get("account") else "unknown"),
         ("Format", format_label(item.get("post_format"))),
         ("Views", item.get("views")),
         ("Engagement", item.get("engagement")),
@@ -717,12 +824,16 @@ def render_empty_card(message: str) -> str:
 
 
 def render_signal_sections(base_dir: Path, digest: dict) -> str:
-    if digest["outperformer_mode"] == "live_ranked_posts":
+    if digest["outperformer_mode"] in {"live_ranked_posts", "no_eligible_live_posts"}:
         grouped = digest["outperformers_by_format"]
+        empty_suffix = (
+            " after excluding seed accounts and applying diversity caps."
+            if digest["outperformer_mode"] == "no_eligible_live_posts" else "."
+        )
         sections = [
-            ("Video Outperformers", grouped.get("videos") or [], "No non-seed video outperformers found."),
-            ("Carousel Outperformers", grouped.get("carousels") or [], "No non-seed carousel/photo outperformers found."),
-            ("Unknown Format", grouped.get("unknown") or [], "No unknown-format live outperformers found."),
+            ("Video Outperformers", grouped.get("videos") or [], f"No non-seed video outperformers found{empty_suffix}"),
+            ("Carousel Outperformers", grouped.get("carousels") or [], f"No non-seed carousel/photo outperformers found{empty_suffix}"),
+            ("Unknown Format", grouped.get("unknown") or [], f"No unknown-format live outperformers found{empty_suffix}"),
         ]
         html_sections = []
         for title, items, empty in sections:
@@ -749,7 +860,9 @@ def write_digest_html(path: Path, digest: dict) -> None:
     base_dir = path.parent
     live_count = sum(1 for item in digest["outperformers"] if is_live_item(item) and item.get("url"))
     seed_exclusion_count = len(digest.get("excluded_seed_rows", []))
+    seed_account_exclusion_count = len(digest.get("excluded_seed_account_rows", []))
     keyword_filtered_count = digest.get("keyword_filtered_count", 0)
+    account_capped_count = digest.get("account_capped_count", 0)
     thumbnail_summary = digest.get("thumbnail_summary") or {}
     signal_sections = render_signal_sections(base_dir, digest)
 
@@ -774,9 +887,9 @@ def write_digest_html(path: Path, digest: dict) -> None:
         """)
 
     live_note = (
-        f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included after excluding {seed_exclusion_count} seed URL{'s' if seed_exclusion_count != 1 else ''}."
+        f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included after excluding {seed_exclusion_count} seed URL{'s' if seed_exclusion_count != 1 else ''}, {seed_account_exclusion_count} seed-account row{'s' if seed_account_exclusion_count != 1 else ''}, and applying a max of {digest.get('max_per_account')} per account."
         if live_count else
-        f"No non-seed live outperformers found in this run. {seed_exclusion_count} seed URL{'s were' if seed_exclusion_count != 1 else ' was'} excluded from ranking."
+        f"No eligible non-seed live outperformers found in this run. Excluded {seed_exclusion_count} exact seed URL{'s' if seed_exclusion_count != 1 else ''} and {seed_account_exclusion_count} row{'s' if seed_account_exclusion_count != 1 else ''} from seed accounts. This means the current collection has not mined enough beyond the seed creators yet."
     )
     page = f"""<!doctype html>
 <html lang="en">
@@ -941,6 +1054,9 @@ def write_digest_html(path: Path, digest: dict) -> None:
         <span><strong>Signal mode</strong>{escape(digest['outperformer_mode'])}</span>
         <span><strong>Signals</strong>{len(digest['outperformers'])}</span>
         <span><strong>Seed URLs excluded</strong>{seed_exclusion_count}</span>
+        <span><strong>Seed account rows excluded</strong>{seed_account_exclusion_count}</span>
+        <span><strong>Max per account</strong>{escape(digest.get('max_per_account'))}</span>
+        <span><strong>Account-capped rows</strong>{account_capped_count}</span>
         <span><strong>Off-niche filtered</strong>{keyword_filtered_count}</span>
         <span><strong>Thumbnails</strong>{escape(thumbnail_summary.get('cached_or_fetched', 0))}/{escape(thumbnail_summary.get('attempted', 0))}</span>
         <span><strong>Packs</strong>{len(digest['packs'])}</span>
@@ -993,6 +1109,17 @@ def main() -> None:
         help="Fetch and cache poster thumbnails for final live outperformers.",
     )
     parser.add_argument(
+        "--include-seed-accounts",
+        action="store_true",
+        help="Allow rows from accounts found in --seed-url-file. Default excludes those accounts.",
+    )
+    parser.add_argument(
+        "--max-per-account",
+        type=int,
+        default=2,
+        help="Maximum eligible live outperformers to show from one account. Use 0 to disable.",
+    )
+    parser.add_argument(
         "--thumbnail-cache-dir",
         help="Where to cache source thumbnails. Defaults to <out-dir>/live-thumbnails.",
     )
@@ -1025,14 +1152,17 @@ def main() -> None:
         for path in args.seed_url_file
     ]
     seed_url_files = [path for path in seed_url_files if path is not None]
-    seed_urls = load_seed_urls(seed_url_files)
+    seed_urls, seed_accounts = load_seed_context(seed_url_files)
     include_keywords = normalize_keywords(args.include_keyword)
 
-    mode, outperformers, excluded_seed_rows, keyword_filtered_count = collect_outperformers(
+    mode, outperformers, outperformer_stats = collect_outperformers(
         trend_report,
         competitors_dir,
         args.top_outperformers,
         seed_urls,
+        seed_accounts,
+        not args.include_seed_accounts,
+        args.max_per_account,
         include_keywords,
     )
     packs = collect_packs(run_manifest, args.top_packs)
@@ -1051,9 +1181,15 @@ def main() -> None:
         "outperformer_mode": mode,
         "seed_url_files": [rel(path) for path in seed_url_files],
         "seed_url_count": len(seed_urls),
-        "excluded_seed_rows": excluded_seed_rows,
+        "seed_accounts": sorted(seed_accounts),
+        "exclude_seed_accounts": not args.include_seed_accounts,
+        "max_per_account": args.max_per_account,
+        "excluded_seed_rows": outperformer_stats["excluded_seed_rows"],
+        "excluded_seed_account_rows": outperformer_stats["excluded_seed_account_rows"],
         "include_keywords": include_keywords,
-        "keyword_filtered_count": keyword_filtered_count,
+        "keyword_filtered_count": outperformer_stats["keyword_filtered_count"],
+        "account_capped_count": outperformer_stats["account_capped_count"],
+        "live_candidate_count": outperformer_stats["live_candidate_count"],
         "thumbnail_cache_dir": rel(thumbnail_cache_dir),
         "thumbnail_summary": thumbnail_summary,
         "run_manifest": rel(run_manifest_path),
@@ -1083,8 +1219,11 @@ def main() -> None:
         "outperformers_count": len(outperformers),
         "video_outperformers_count": len(grouped["videos"]),
         "carousel_outperformers_count": len(grouped["carousels"]),
-        "seed_urls_excluded_count": len(excluded_seed_rows),
-        "keyword_filtered_count": keyword_filtered_count,
+        "seed_urls_excluded_count": len(outperformer_stats["excluded_seed_rows"]),
+        "seed_account_rows_excluded_count": len(outperformer_stats["excluded_seed_account_rows"]),
+        "keyword_filtered_count": outperformer_stats["keyword_filtered_count"],
+        "account_capped_count": outperformer_stats["account_capped_count"],
+        "live_candidate_count": outperformer_stats["live_candidate_count"],
         "thumbnail_summary": thumbnail_summary,
         "packs_count": len(packs),
         "digest_markdown": rel(markdown_path),
