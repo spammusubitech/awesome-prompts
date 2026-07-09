@@ -25,7 +25,8 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 |---|---|---|---|
 | [`tiktok_account.py`](tiktok_account.py) | net | Pull an account's recent videos + stats (+ top comments). TikTokApi → yt-dlp fallback. | `--handle --count --comments` |
 | [`video_metadata.py`](video_metadata.py) | net | Universal single-URL metadata (TikTok/IG/YT). The always-works fallback. | `--url` / `--url-file` |
-| [`blob_trendwatch_pass.py`](blob_trendwatch_pass.py) | net | Mine seed-adjacent accounts/manual URLs into ranked competitor reports for digesting. | `--handle --manual-url-file --count --jobs --top` |
+| [`tiktok_category_discovery.py`](tiktok_category_discovery.py) | net·key* | Discover TikTok post URLs/handles from category queries, excluding seed accounts by default. Works best with Brave Search or SerpAPI. | `--query --provider --seed-url-file --max-total-urls` |
+| [`blob_trendwatch_pass.py`](blob_trendwatch_pass.py) | net | Mine category queries, accounts, or manual URLs into ranked competitor reports for digesting. | `--category-query --handle --manual-url-file --count --jobs --top` |
 
 ### Analyze — turn data into signal (offline core)
 | Tool | Type | One-liner | Key flags |

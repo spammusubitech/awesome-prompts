@@ -71,6 +71,25 @@ Fill only the keys you need. Carousel brief generation does not require keys.
 
 ## Run A Trendwatch Pass
 
+Prefer category discovery when you want new outperformers beyond the seed examples:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_trendwatch_pass.py \
+  --workspace workspace/blob-trendwatch \
+  --category-query "doomscrolling" \
+  --category-query "screen time" \
+  --category-query "phone addiction" \
+  --category-query "dopamine detox" \
+  --category-query "self improvement productivity" \
+  --seed-url-file workspace/blob-production/manual-urls/urls.txt \
+  --category-max-total-urls 60 \
+  --top 20 \
+  --date 2026-07-09-category
+```
+
+For reliable category search, add `BRAVE_SEARCH_API_KEY` or `SERPAPI_API_KEY` to `tools/.env`. Without one, the tool falls back to public DuckDuckGo HTML, which often returns an anti-bot challenge instead of usable TikTok links. Category discovery writes a report in `workspace/blob-trendwatch/discovery/` and, when URLs are found, a ranked competitor report in `workspace/blob-trendwatch/competitors/`.
+
 Try account collection first:
 
 ```bash

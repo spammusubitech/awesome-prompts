@@ -48,6 +48,27 @@ If live account/manual URL pulls exist, refresh the digest with seed exclusion a
 
 Open `digest.html` first. It surfaces non-seed outperformer signals split into video and carousel/photo sections, cached source thumbnails, actual TikTok/Reels/Shorts links when live URLs exist, and the post-ready packs with contact-sheet previews. Seed URL files exclude exact posts and, by default, rows from the same seed accounts. Use `--include-seed-accounts` only for QA/debugging.
 
+## Category Discovery
+
+Use category search to discover posts beyond the seed examples:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_trendwatch_pass.py \
+  --workspace workspace/busydadfinance-trendwatch \
+  --category-query "personal finance" \
+  --category-query "budgeting" \
+  --category-query "investing for beginners" \
+  --category-query "early retirement" \
+  --category-query "family finance" \
+  --seed-url-file workspace/busydadfinance-production/manual-urls/urls.txt \
+  --category-max-total-urls 60 \
+  --top 20 \
+  --date 2026-07-09-category
+```
+
+For reliable category search, add `BRAVE_SEARCH_API_KEY` or `SERPAPI_API_KEY` to `tools/.env`. Public search fallback may be challenged and return zero usable TikTok links.
+
 ## Seed-Post Discovery
 
 Use seed posts as examples for adjacent accounts/topics to mine, not as the final outperformer list:

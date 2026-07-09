@@ -8,6 +8,7 @@ fallbacks when TikTok collection is blocked.
 
 Usage:
   python3 tools/blob_trendwatch_pass.py --handle opal --handle onesecapp --count 30
+  python3 tools/blob_trendwatch_pass.py --category-query doomscrolling --category-query "screen time"
   python3 tools/blob_trendwatch_pass.py --manual-url-file workspace/blob-production/manual-urls/urls.txt
   python3 tools/blob_trendwatch_pass.py --seed-competitors --dry-run
 """
@@ -253,6 +254,60 @@ def collect_manual_urls(url_file: Path, args, workspace: Path) -> dict:
     }
 
 
+def collect_category_queries(args, workspace: Path) -> dict | None:
+    if not args.category_query and not args.category_query_file:
+        return None
+
+    discovery_dir = workspace / "discovery"
+    cmd = [
+        "tools/tiktok_category_discovery.py",
+        "--out-dir", str(discovery_dir),
+        "--date", args.date,
+        "--provider", args.category_provider,
+        "--max-results-per-query", str(args.category_max_results_per_query),
+        "--max-total-urls", str(args.category_max_total_urls),
+        "--sleep", str(args.category_sleep),
+    ]
+    for query in args.category_query:
+        cmd.extend(["--query", query])
+    if args.category_query_file:
+        cmd.extend(["--query-file", args.category_query_file])
+    for seed_file in args.seed_url_file:
+        cmd.extend(["--seed-url-file", seed_file])
+    for account in args.exclude_account:
+        cmd.extend(["--exclude-account", account])
+    if args.include_seed_accounts:
+        cmd.append("--include-seed-accounts")
+
+    discovery_env = run_tool(cmd)
+    if not discovery_env.get("ok"):
+        return {
+            "ok": False,
+            "stage": "category_discovery",
+            "error": discovery_env.get("error", {}),
+        }
+
+    discovery_data = discovery_env["data"]
+    url_count = discovery_data.get("post_url_count", 0)
+    if not url_count:
+        return {
+            "ok": True,
+            "stage": "category_discovery",
+            "status": "no_urls",
+            "raw": discovery_data.get("report"),
+            "competitor_file": discovery_data.get("report"),
+            "category_discovery": discovery_data,
+        }
+
+    url_file = Path(discovery_data["url_file_abs"])
+    result = collect_manual_urls(url_file, args, workspace)
+    result["stage"] = "category_discovery_metadata"
+    result["category_discovery"] = discovery_data
+    result["category_discovery_report"] = discovery_data.get("report")
+    result["category_url_count"] = url_count
+    return result
+
+
 def write_status_report(workspace: Path, run_date: str, results: list[dict], dry_run: bool) -> Path:
     path = workspace / "trends" / f"{run_date}-collection-status.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,15 +321,22 @@ def write_status_report(workspace: Path, run_date: str, results: list[dict], dry
         "",
     ]
     for result in results:
-        label = result.get("handle") or result.get("url_file") or "input"
+        label = result.get("handle") or result.get("url_file") or result.get("stage") or "input"
         if result.get("ok"):
             lines.extend([
                 f"### {label}",
                 "- **Status**: ok",
+                f"- **Stage**: {result.get('stage', 'collect')}",
                 f"- **Output**: `{result.get('competitor_file')}`",
                 f"- **Raw**: `{result.get('raw', '')}`",
-                "",
             ])
+            if result.get("category_discovery_report"):
+                lines.append(f"- **Category discovery**: `{result.get('category_discovery_report')}`")
+            if result.get("category_url_count") is not None:
+                lines.append(f"- **Category URLs ranked**: {result.get('category_url_count')}")
+            if result.get("status"):
+                lines.append(f"- **Note**: {result.get('status')}")
+            lines.append("")
         else:
             err = result.get("error") or {}
             lines.extend([
@@ -306,6 +368,15 @@ def main() -> None:
     parser.add_argument("--handles-file", help="One TikTok handle per line.")
     parser.add_argument("--seed-competitors", action="store_true", help="Use seeded competitor handle guesses.")
     parser.add_argument("--manual-url-file", help="One direct TikTok/Reels/Shorts URL per line.")
+    parser.add_argument("--category-query", action="append", default=[], help="Category/search query to discover TikTok URLs. Repeatable.")
+    parser.add_argument("--category-query-file", help="One category/search query per line.")
+    parser.add_argument("--category-provider", choices=["auto", "duckduckgo", "brave", "serpapi"], default="auto")
+    parser.add_argument("--category-max-results-per-query", type=int, default=30)
+    parser.add_argument("--category-max-total-urls", type=int, default=80)
+    parser.add_argument("--category-sleep", type=float, default=0.7)
+    parser.add_argument("--seed-url-file", action="append", default=[], help="Seed URL file whose accounts should be excluded from category discovery.")
+    parser.add_argument("--exclude-account", action="append", default=[], help="Additional TikTok handle to exclude from category discovery.")
+    parser.add_argument("--include-seed-accounts", action="store_true", help="Keep seed accounts in category discovery results.")
     parser.add_argument("--count", type=int, default=30)
     parser.add_argument("--comments", type=int, default=0)
     parser.add_argument("--top", type=int, default=10)
@@ -337,12 +408,17 @@ def main() -> None:
     if manual_file and not manual_file.is_absolute():
         manual_file = REPO_ROOT / manual_file
 
-    if not handles and not manual_file:
-        c.fail("Pass --handle, --handles-file, --seed-competitors, or --manual-url-file.", code="bad_input", exit_code=2)
+    if not handles and not manual_file and not args.category_query and not args.category_query_file:
+        c.fail("Pass --handle, --handles-file, --seed-competitors, --manual-url-file, or --category-query.", code="bad_input", exit_code=2)
 
     planned = {
         "handles": handles,
         "manual_url_file": rel(manual_file) if manual_file else None,
+        "category_queries": args.category_query,
+        "category_query_file": args.category_query_file,
+        "category_provider": args.category_provider,
+        "category_max_total_urls": args.category_max_total_urls,
+        "seed_url_files": args.seed_url_file,
         "workspace": rel(workspace),
         "count": args.count,
         "comments": args.comments,
@@ -353,7 +429,15 @@ def main() -> None:
         report = write_status_report(workspace, args.date, [
             {"ok": True, "handle": h, "competitor_file": f"would collect @{h}", "raw": "dry-run"}
             for h in handles
-        ], dry_run=True)
+        ] + ([
+            {
+                "ok": True,
+                "stage": "category_discovery",
+                "competitor_file": "would discover category URLs",
+                "raw": "dry-run",
+                "category_url_count": args.category_max_total_urls,
+            }
+        ] if args.category_query or args.category_query_file else []), dry_run=True)
         c.emit({"dry_run": True, "planned": planned, "status_report": rel(report)})
 
     results: list[dict] = []
@@ -382,6 +466,10 @@ def main() -> None:
             })
         else:
             results.append(collect_manual_urls(manual_file, args, workspace))
+
+    category_result = collect_category_queries(args, workspace)
+    if category_result:
+        results.append(category_result)
 
     report = write_status_report(workspace, args.date, results, dry_run=False)
     c.emit({
