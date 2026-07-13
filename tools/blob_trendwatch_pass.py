@@ -9,7 +9,7 @@ fallbacks when TikTok collection is blocked.
 Usage:
   python3 tools/blob_trendwatch_pass.py --handle opal --handle onesecapp --count 30
   python3 tools/blob_trendwatch_pass.py --category-query doomscrolling --category-query "screen time"
-  python3 tools/blob_trendwatch_pass.py --manual-url-file workspace/blob-production/manual-urls/urls.txt
+  python3 tools/blob_trendwatch_pass.py --manual-url-file workspace/accounts/blob/production/manual-urls/urls.txt
   python3 tools/blob_trendwatch_pass.py --seed-competitors --dry-run
 """
 
@@ -28,7 +28,7 @@ import _common as c
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_DIR = REPO_ROOT / "tools"
-DEFAULT_WORKSPACE = REPO_ROOT / "workspace" / "blob-trendwatch"
+DEFAULT_WORKSPACE = REPO_ROOT / "workspace" / "accounts" / "blob" / "trendwatch"
 SEED_HANDLES = [
     "opal",
     "jomoapp",
@@ -348,8 +348,8 @@ def write_status_report(workspace: Path, run_date: str, results: list[dict], dry
                 "",
                 "Fallback:",
                 "- Verify the handle manually.",
-                "- Add direct post URLs to `workspace/blob-production/manual-urls/urls.txt`.",
-                "- Run `python3 tools/blob_trendwatch_pass.py --manual-url-file workspace/blob-production/manual-urls/urls.txt`.",
+                "- Add direct post URLs to `workspace/accounts/blob/production/manual-urls/urls.txt`.",
+                "- Run `python3 tools/blob_trendwatch_pass.py --manual-url-file workspace/accounts/blob/production/manual-urls/urls.txt`.",
                 "",
             ])
     lines.extend([

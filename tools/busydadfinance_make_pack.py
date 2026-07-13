@@ -26,10 +26,11 @@ import _common as c
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TRENDWATCH_ROOT = REPO_ROOT / "workspace" / "busydadfinance-trendwatch"
-PRODUCTION_ROOT = REPO_ROOT / "workspace" / "busydadfinance-production"
-DEFAULT_HOOK_BANK = REPO_ROOT / "workspace" / "blob-production" / "photo-banks" / "hooks"
-DEFAULT_IMAGE_BANK = REPO_ROOT / "workspace" / "blob-production" / "photo-banks" / "lifestyle"
+ACCOUNTS_ROOT = REPO_ROOT / "workspace" / "accounts"
+TRENDWATCH_ROOT = ACCOUNTS_ROOT / "busydadfinance" / "trendwatch"
+PRODUCTION_ROOT = ACCOUNTS_ROOT / "busydadfinance" / "production"
+DEFAULT_HOOK_BANK = ACCOUNTS_ROOT / "blob" / "production" / "photo-banks" / "hooks"
+DEFAULT_IMAGE_BANK = ACCOUNTS_ROOT / "blob" / "production" / "photo-banks" / "lifestyle"
 CODEX_PYTHON = Path.home() / ".cache" / "codex-runtimes" / "codex-primary-runtime" / "dependencies" / "python" / "bin" / "python3"
 
 SEED_SIGNALS = [
@@ -543,6 +544,7 @@ def write_review_page(review_dir: Path, run_manifest: dict) -> Path:
         preview = REPO_ROOT / item["preview"]
         caption = REPO_ROOT / item["caption"]
         prompts = REPO_ROOT / item["image_prompts"]
+        slides_zip = REPO_ROOT / item["slides_zip"] if item.get("slides_zip") else deck_dir / "slides.zip"
         slide_links = []
         for idx, slide in enumerate(item.get("slides", []), start=1):
             slide_path = REPO_ROOT / slide
@@ -555,6 +557,7 @@ def write_review_page(review_dir: Path, run_manifest: dict) -> Path:
           </a>
           <div class="links">
             <a href="{href_from(review_dir, deck_dir)}">deck folder</a>
+            <a href="{href_from(review_dir, slides_zip)}">download slides zip</a>
             <a href="{href_from(review_dir, caption)}">caption</a>
             <a href="{href_from(review_dir, prompts)}">image prompts</a>
           </div>
@@ -562,6 +565,8 @@ def write_review_page(review_dir: Path, run_manifest: dict) -> Path:
           <pre>{html.escape(read_caption(caption))}</pre>
         </article>
         """)
+    batch_zip = REPO_ROOT / run_manifest["render"]["batch_slides_zip"] if run_manifest["render"].get("batch_slides_zip") else None
+    batch_zip_html = f'<a href="{href_from(review_dir, batch_zip)}">download all slides</a>' if batch_zip else "<span>download all slides not found</span>"
     page = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -596,6 +601,7 @@ def write_review_page(review_dir: Path, run_manifest: dict) -> Path:
       <p><strong>Generated:</strong> {html.escape(run_manifest['generated_at'])}</p>
       <p><strong>Specs:</strong> <code>{html.escape(run_manifest['spec_dir'])}</code></p>
       <p><strong>Rendered output:</strong> <code>{html.escape(run_manifest['ready_dir'])}</code></p>
+      <p><strong>Batch download:</strong> {batch_zip_html}</p>
       <p><strong>Signal mode:</strong> seed patterns, not live ranked videos.</p>
     </section>
     <section class="grid">{''.join(cards)}</section>
@@ -651,6 +657,12 @@ def write_digest_html(path: Path, digest: dict) -> None:
 
     pack_cards = []
     for pack in digest["packs"]:
+        slides_zip = pack.get("slides_zip")
+        slides_zip_link = (
+            f'<a class="button" href="{href_from(base_dir, REPO_ROOT / slides_zip)}">download slides zip</a>'
+            if slides_zip else
+            '<span class="button disabled">slides zip missing</span>'
+        )
         pack_cards.append(f"""
         <article class="pack">
           <a class="preview" href="{href_from(base_dir, REPO_ROOT / pack.get("preview"))}">
@@ -661,6 +673,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
             <h3>{escape(pack.get("title"))}</h3>
             <div class="actions">
               <a class="button primary" href="{href_from(base_dir, REPO_ROOT / pack.get("output_dir"))}">deck folder</a>
+              {slides_zip_link}
               <a class="button" href="{href_from(base_dir, REPO_ROOT / pack.get("caption"))}">caption</a>
               <a class="button" href="{href_from(base_dir, REPO_ROOT / pack.get("image_prompts"))}">image prompts</a>
             </div>
@@ -672,6 +685,12 @@ def write_digest_html(path: Path, digest: dict) -> None:
         f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included."
         if live_count else
         "No live TikTok/Reels links in this run yet; these are seed signals until collection/manual URLs are added."
+    )
+    batch_slides_zip = digest.get("batch_slides_zip")
+    batch_slides_zip_html = (
+        f'<a class="button primary" href="{href_from(base_dir, REPO_ROOT / batch_slides_zip)}">download all slides</a>'
+        if batch_slides_zip else
+        ""
     )
     page = f"""<!doctype html>
 <html lang="en">
@@ -813,6 +832,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
       </div>
       <div class="actions">
         <a class="button primary" href="{href_from(base_dir, REPO_ROOT / digest.get('review_page'))}">review dashboard</a>
+        {batch_slides_zip_html}
         <a class="button" href="{href_from(base_dir, REPO_ROOT / digest.get('trend_report'))}">trend report</a>
         <a class="button" href="{href_from(base_dir, REPO_ROOT / digest.get('collection_status'))}">collection status</a>
       </div>
@@ -851,6 +871,7 @@ def write_digest(review_dir: Path, run_manifest: dict, trend_path: Path, status_
         "collection_status": rel(status_path),
         "review_page": rel(review_dir / "index.html"),
         "review_page_abs": str(review_dir / "index.html"),
+        "batch_slides_zip": run_manifest["render"].get("batch_slides_zip"),
         "outperformers": live_rows or seed_rows,
         "packs": [
             {
@@ -862,6 +883,7 @@ def write_digest(review_dir: Path, run_manifest: dict, trend_path: Path, status_
                 "output_dir_abs": str(REPO_ROOT / item.get("output_dir")),
                 "caption": item.get("caption"),
                 "image_prompts": item.get("image_prompts"),
+                "slides_zip": item.get("slides_zip") or rel(REPO_ROOT / item.get("output_dir") / "slides.zip"),
             }
             for idx, item in enumerate(rendered, start=1)
         ],
@@ -904,6 +926,7 @@ def write_digest(review_dir: Path, run_manifest: dict, trend_path: Path, status_
             f"- **Folder**: `{pack['output_dir_abs']}`",
             f"- **Caption**: `{pack['caption']}`",
             f"- **Image prompts**: `{pack['image_prompts']}`",
+            f"- **Slides ZIP**: `{pack.get('slides_zip', '')}`",
             "",
         ])
     md.extend([
@@ -947,7 +970,7 @@ def main() -> None:
     parser.add_argument("--cta-policy", choices=["all", "mixed", "none"], default="mixed")
     parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK))
     parser.add_argument("--image-bank", default=rel(DEFAULT_IMAGE_BANK))
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers"], default="stroked")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
     parser.add_argument("--python", default=default_python())
     args = parser.parse_args()
@@ -1016,6 +1039,7 @@ def main() -> None:
         "slack_payload": rel(slack_payload),
         "photo_bank_images": total_images,
         "native_text_mode": args.native_text_mode,
+        "batch_slides_zip": render_data.get("batch_slides_zip"),
     })
 
 

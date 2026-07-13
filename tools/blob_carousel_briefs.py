@@ -7,7 +7,7 @@ self-improvement carousel structure and writes both markdown and JSON specs.
 
 Usage:
   python3 tools/blob_carousel_briefs.py
-  python3 tools/blob_carousel_briefs.py --ideas-file workspace/blob-trendwatch/ideas/2026-07-05.md --limit 5
+  python3 tools/blob_carousel_briefs.py --ideas-file workspace/accounts/blob/trendwatch/ideas/2026-07-05.md --limit 5
 """
 
 from __future__ import annotations
@@ -23,9 +23,10 @@ import _common as c
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_IDEAS_DIR = REPO_ROOT / "workspace" / "blob-trendwatch" / "ideas"
-DEFAULT_OUT_ROOT = REPO_ROOT / "workspace" / "blob-production" / "carousels"
-DEFAULT_STYLE_GUIDE = REPO_ROOT / "workspace" / "blob-production" / "style-guide.md"
+DEFAULT_ACCOUNT_ROOT = REPO_ROOT / "workspace" / "accounts" / "blob"
+DEFAULT_IDEAS_DIR = DEFAULT_ACCOUNT_ROOT / "trendwatch" / "ideas"
+DEFAULT_OUT_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
+DEFAULT_STYLE_GUIDE = DEFAULT_ACCOUNT_ROOT / "production" / "style-guide.md"
 
 
 @dataclass
@@ -293,7 +294,7 @@ def build_spec(idea: Idea, source_file: Path, out_date: str, cta_enabled: bool =
         "title": idea.title,
         "target_theme": target,
         "reference_trend_or_source": source,
-        "format": "7-slide faceless aesthetic carousel",
+        "format": "7-slide mixed UGC carousel",
         "platforms": ["TikTok carousel", "Instagram carousel/Reels"],
         "cover_text": cover_text,
         "final_cta": cta if cta_enabled else "No app CTA on this post.",
@@ -303,7 +304,10 @@ def build_spec(idea: Idea, source_file: Path, out_date: str, cta_enabled: bool =
             "No Blob CTA in this version; this is an organic trust-building post."
         ),
         "faceless_image_notes": [
-            "No visible faces; use cropped hands, backs, over-shoulder, objects, desks, rooms, routines.",
+            "Use exactly one face-visible owned/generated photo, and only for slide 1/title.",
+            "Choose hook and body banks by topic: exercise carousels use running/gym scenery; focus/routine carousels use desk, bed, cafe, commute, and phone-detail imagery.",
+            "Slides 2-7 should mostly use no-person/no-face objects, desks, rooms, scenery, routines, and exercise gear.",
+            "One or two face-hidden photos may appear after slide 1, but the majority of body slides should remain no-person/no-face.",
             "Aesthetic but grounded: clean light, soft neutrals, black/gray contrast, muted green/blue accents.",
             "Avoid mascot-heavy, cartoon-heavy, glossy AI influencer, or cheesy stock imagery.",
         ],
@@ -362,7 +366,7 @@ def spec_to_markdown(spec: dict) -> str:
         "",
         spec["caption"],
         "",
-        "## Faceless Image Notes",
+        "## Image Selection Notes",
         "",
     ])
     for note in spec["faceless_image_notes"]:

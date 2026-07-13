@@ -5,8 +5,8 @@ The carousel-conveyor "text is free" step: never regenerate a photo to change
 words. Text is drawn deterministically in PIL so it is always correctly spelled,
 inside the safe zone, and re-renderable at $0.
 
-Enforces: left/right safe margin = 8.5% of width, top band = 10%, bottom band =
-10% (platform UI covers those), font auto-fit so text never overflows.
+Enforces: left/right safe margin = 8.5% of width, top band = 15%, bottom band =
+15% (stricter than platform UI), font auto-fit so text never overflows.
 
 Usage:
   python caption_composite.py --image cover.png --out slide_01.png \\
@@ -16,13 +16,15 @@ Emits the output path + the final geometry used.
 """
 
 import argparse
+import json
 import os
 
 import _common as c
 
 SAFE_X = 0.085   # left/right safe margin
-TOP_BAND = 0.10  # platform UI (top)
-BOT_BAND = 0.10  # platform UI (bottom)
+TOP_BAND = 0.15  # keep text away from the screen edge
+BOT_BAND = 0.15  # keep text away from the screen edge
+AVOID_GAP = 44
 
 
 def find_font(size, font_path=None):
@@ -57,12 +59,101 @@ def wrap(draw, text, font, max_w):
     return lines
 
 
+def coerce_box(raw, width, height):
+    if isinstance(raw, dict):
+        if {"x", "y", "w", "h"}.issubset(raw):
+            raw = [raw["x"], raw["y"], raw["w"], raw["h"]]
+        elif {"left", "top", "right", "bottom"}.issubset(raw):
+            raw = [raw["left"], raw["top"], raw["right"] - raw["left"], raw["bottom"] - raw["top"]]
+        else:
+            return None
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    try:
+        x, y, w, h = [float(value) for value in raw]
+    except (TypeError, ValueError):
+        return None
+    if all(0 <= value <= 1 for value in (x, y, w, h)):
+        x, w = x * width, w * width
+        y, h = y * height, h * height
+    if w <= 0 or h <= 0:
+        return None
+    return [round(x), round(y), round(w), round(h)]
+
+
+def load_avoid_boxes(path, width, height):
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as fh:
+        payload = json.load(fh)
+    single = coerce_box(payload, width, height)
+    if single:
+        return [single]
+    if not isinstance(payload, list):
+        return []
+    boxes = []
+    for item in payload:
+        box = coerce_box(item, width, height)
+        if box:
+            boxes.append(box)
+    return boxes
+
+
+def rects_intersect(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+
+
+def choose_y(position, block_h, block_w, width, top_limit, bot_limit, avoid_boxes):
+    usable_h = bot_limit - top_limit
+    if block_h >= usable_h:
+        return top_limit
+
+    def clamp(y):
+        return max(top_limit, min(y, bot_limit - block_h))
+
+    base_positions = {
+        "upper": top_limit + int(usable_h * 0.05),
+        "center": top_limit + (usable_h - block_h) // 2,
+        "lower": bot_limit - block_h - int(usable_h * 0.05),
+    }
+    orders = {
+        "upper": ["upper", "lower", "center"],
+        "center": ["center", "upper", "lower"],
+        "lower": ["lower", "upper", "center"],
+        "auto": ["upper", "lower", "center"],
+    }
+    candidates = []
+
+    def add(y):
+        y = clamp(y)
+        if y not in candidates:
+            candidates.append(y)
+
+    if avoid_boxes:
+        for box in sorted(avoid_boxes, key=lambda item: item[1]):
+            add(box[1] - AVOID_GAP - block_h)
+        for box in sorted(avoid_boxes, key=lambda item: item[1] + item[3]):
+            add(box[1] + box[3] + AVOID_GAP)
+    for name in orders.get(position, orders["lower"]):
+        add(base_positions[name])
+
+    x = (width - block_w) / 2
+    for y in candidates:
+        rect = [x, y, block_w, block_h]
+        if not any(rects_intersect(rect, box) for box in avoid_boxes):
+            return y
+    return clamp(base_positions.get(position, base_positions["lower"]))
+
+
 def main():
     p = argparse.ArgumentParser(description="Composite caption text onto a photo (PIL).")
     p.add_argument("--image", required=True, help="Source cover photo.")
     p.add_argument("--out", required=True, help="Output PNG path.")
     p.add_argument("--text", required=True, help="Caption text (kept verbatim).")
-    p.add_argument("--position", choices=["upper", "center", "lower"], default="lower")
+    p.add_argument("--position", choices=["upper", "center", "lower", "auto"], default="lower")
+    p.add_argument("--avoid-boxes", help="Optional JSON file of [x,y,w,h] boxes to avoid. Values can be pixels or 0-1 normalized.")
     p.add_argument("--font", help="Path to a .ttf/.ttc font.")
     p.add_argument("--font-size", type=int, help="Max font size; auto-fits down.")
     p.add_argument("--color", default="#FFFFFF")
@@ -88,6 +179,7 @@ def main():
     top_limit = int(H * TOP_BAND)
     bot_limit = int(H * (1 - BOT_BAND))
     usable_h = bot_limit - top_limit
+    avoid_boxes = load_avoid_boxes(args.avoid_boxes, W, H)
 
     # Auto-fit: shrink until wrapped text fits width AND the usable band.
     size = args.font_size or int(W * 0.075)
@@ -106,12 +198,8 @@ def main():
         line_h = int(12 * 1.25)
         block_h = line_h * len(lines)
 
-    if args.position == "upper":
-        y0 = top_limit + int(usable_h * 0.05)
-    elif args.position == "center":
-        y0 = top_limit + (usable_h - block_h) // 2
-    else:
-        y0 = bot_limit - block_h - int(usable_h * 0.05)
+    block_w = max((draw.textlength(ln, font=font) for ln in lines), default=0)
+    y0 = choose_y(args.position, block_h, block_w, W, top_limit, bot_limit, avoid_boxes)
 
     if args.box:
         pad = int(size * 0.4)
@@ -136,7 +224,9 @@ def main():
 
     c.emit({
         "out": args.out, "size": [W, H], "font_size": size, "lines": lines,
+        "text_box": [round((W - block_w) / 2), y0, round(block_w), block_h],
         "safe_margins": {"x_px": safe_x, "top_px": top_limit, "bottom_px": H - bot_limit},
+        "avoid_boxes": avoid_boxes,
         "position": args.position,
     })
 

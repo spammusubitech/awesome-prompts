@@ -7,9 +7,9 @@ The transcript-inspired workflow is:
   draft scheduling.
 
 Usage:
-  python3 tools/blob_render_carousel.py --spec workspace/blob-production/carousels/2026-07-05/example.json
-  python3 tools/blob_render_carousel.py --in-dir workspace/blob-production/carousels/2026-07-05
-  python3 tools/blob_render_carousel.py --in-dir ... --hook-bank workspace/blob-production/photo-banks/hooks --image-bank workspace/blob-production/photo-banks/lifestyle
+  python3 tools/blob_render_carousel.py --spec workspace/accounts/blob/production/carousels/2026-07-05/example.json
+  python3 tools/blob_render_carousel.py --in-dir workspace/accounts/blob/production/carousels/2026-07-05
+  python3 tools/blob_render_carousel.py --in-dir ... --hook-bank workspace/accounts/blob/production/photo-banks/hooks --image-bank workspace/accounts/blob/production/photo-banks/lifestyle
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import json
 import math
 import random
 import textwrap
+import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -37,12 +38,17 @@ except ImportError:  # pragma: no cover - exercised by tool runtime
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_IN_DIR = REPO_ROOT / "workspace" / "blob-production" / "carousels"
-DEFAULT_OUT_ROOT = REPO_ROOT / "workspace" / "blob-production" / "ready"
+DEFAULT_ACCOUNT_ROOT = REPO_ROOT / "workspace" / "accounts" / "blob"
+DEFAULT_IN_DIR = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
+DEFAULT_OUT_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "ready"
 W, H = 1080, 1920
 SAFE_X = 92
 SAFE_TOP = 160
 SAFE_BOTTOM = 170
+TEXT_EDGE_BAND = 0.15
+TEXT_SAFE_TOP = int(H * TEXT_EDGE_BAND)
+TEXT_SAFE_BOTTOM = int(H * (1 - TEXT_EDGE_BAND))
+TEXT_AVOID_GAP = 44
 
 PALETTES = [
     {"bg1": "#f3eee6", "bg2": "#d8d0c5", "ink": "#171717", "muted": "#5b5a55", "accent": "#51665a", "panel": "#fbfaf7"},
@@ -60,8 +66,10 @@ FONT_CANDIDATES = [
 
 NATIVE_FONT_CANDIDATES = {
     "bold": [
-        "/System/Library/Fonts/HelveticaNeue.ttc",
         "/Library/Fonts/SF-Pro-Text-Heavy.otf",
+        "/Library/Fonts/SF-Pro-Display-Black.otf",
+        "/Library/Fonts/SF-Pro-Display-Heavy.otf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     ],
@@ -99,6 +107,14 @@ def rel(path: Path) -> str:
         return str(path.relative_to(REPO_ROOT))
     except ValueError:
         return str(path)
+
+
+def zip_entries(zip_path: Path, entries: list[tuple[Path, str]]) -> Path:
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path, arcname in entries:
+            zf.write(path, arcname)
+    return zip_path
 
 
 def hex_to_rgb(value: str) -> tuple[int, int, int]:
@@ -269,17 +285,166 @@ def text_block_height(lines: list[str], line_h: int, padding_y: int) -> int:
     return len(lines) * line_h + 2 * padding_y
 
 
-def draw_native_sticker_text(
+def clamp_text_y(y: int, block_h: int) -> int:
+    if block_h >= TEXT_SAFE_BOTTOM - TEXT_SAFE_TOP:
+        return TEXT_SAFE_TOP
+    return max(TEXT_SAFE_TOP, min(y, TEXT_SAFE_BOTTOM - block_h))
+
+
+def text_rect(center_x: int, y: int, block_w: int, block_h: int) -> tuple[int, int, int, int]:
+    return (center_x - block_w // 2, y, block_w, block_h)
+
+
+def rects_intersect(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+
+
+def coerce_box(raw) -> tuple[int, int, int, int] | None:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(raw, dict):
+        if {"x", "y", "w", "h"}.issubset(raw):
+            raw = [raw["x"], raw["y"], raw["w"], raw["h"]]
+        elif {"left", "top", "right", "bottom"}.issubset(raw):
+            raw = [raw["left"], raw["top"], raw["right"] - raw["left"], raw["bottom"] - raw["top"]]
+        else:
+            return None
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    try:
+        x, y, w, h = [float(value) for value in raw]
+    except (TypeError, ValueError):
+        return None
+    if all(0 <= value <= 1 for value in (x, y, w, h)):
+        x, w = x * W, w * W
+        y, h = y * H, h * H
+    if w <= 0 or h <= 0:
+        return None
+    return (round(x), round(y), round(w), round(h))
+
+
+def collect_boxes(value) -> list[tuple[int, int, int, int]]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+    box = coerce_box(value)
+    if box:
+        return [box]
+    if not isinstance(value, list):
+        return []
+    boxes = []
+    for item in value:
+        box = coerce_box(item)
+        if box:
+            boxes.append(box)
+    return boxes
+
+
+def face_visible_hint(slide: dict) -> bool:
+    haystack = " ".join(str(slide.get(key, "")) for key in ("visual_direction", "design_notes")).lower()
+    if any(term in haystack for term in ("faceless", "no face", "face-hidden", "face hidden")):
+        return False
+    return any(term in haystack for term in ("face-visible", "face visible", "visible face", "selfie", "portrait"))
+
+
+def slide_avoid_regions(slide: dict) -> list[tuple[int, int, int, int]]:
+    boxes: list[tuple[int, int, int, int]] = []
+    for key in ("avoid_regions", "avoid_boxes", "face_boxes", "face_box", "subject_boxes", "subject_box"):
+        boxes.extend(collect_boxes(slide.get(key)))
+
+    if not boxes and slide.get("role") == "cover" and face_visible_hint(slide):
+        # Face-visible source photos commonly put the face in the upper half.
+        # Without explicit face boxes, reserve that zone so cover text tries below it.
+        boxes.append((0, 0, W, int(H * 0.52)))
+    return boxes
+
+
+def requested_text_position(slide: dict, default: str = "auto") -> str:
+    value = str(slide.get("text_position") or slide.get("text_placement") or default).strip().lower()
+    aliases = {"top": "upper", "bottom": "lower", "above_face": "above", "below_face": "below"}
+    return aliases.get(value, value)
+
+
+def choose_text_y(
+    preferred_y: int,
+    block_w: int,
+    block_h: int,
+    slide: dict,
+    *,
+    center_x: int = W // 2,
+    default_position: str = "auto",
+) -> int:
+    position = requested_text_position(slide, default_position)
+    regions = slide_avoid_regions(slide)
+    candidates: list[int] = []
+    clamped_preferred = clamp_text_y(preferred_y, block_h)
+
+    def add(y: int) -> None:
+        y = clamp_text_y(y, block_h)
+        if y not in candidates:
+            candidates.append(y)
+
+    def add_above_below() -> None:
+        for region in sorted(regions, key=lambda item: item[1]):
+            add(region[1] - TEXT_AVOID_GAP - block_h)
+        for region in sorted(regions, key=lambda item: item[1] + item[3]):
+            add(region[1] + region[3] + TEXT_AVOID_GAP)
+
+    if position in {"above", "below"} and regions:
+        ordered_regions = sorted(regions, key=lambda item: item[1])
+        if position == "above":
+            for region in ordered_regions:
+                add(region[1] - TEXT_AVOID_GAP - block_h)
+            for region in ordered_regions:
+                add(region[1] + region[3] + TEXT_AVOID_GAP)
+        else:
+            for region in ordered_regions:
+                add(region[1] + region[3] + TEXT_AVOID_GAP)
+            for region in ordered_regions:
+                add(region[1] - TEXT_AVOID_GAP - block_h)
+    elif position == "upper":
+        add(TEXT_SAFE_TOP)
+        add_above_below()
+        add(TEXT_SAFE_BOTTOM - block_h)
+    elif position == "lower":
+        add(TEXT_SAFE_BOTTOM - block_h)
+        add_above_below()
+        add(TEXT_SAFE_TOP)
+    elif position == "center":
+        add(TEXT_SAFE_TOP + (TEXT_SAFE_BOTTOM - TEXT_SAFE_TOP - block_h) // 2)
+        add_above_below()
+    else:
+        if regions:
+            add_above_below()
+        add(clamped_preferred)
+        add(TEXT_SAFE_TOP)
+        add(TEXT_SAFE_BOTTOM - block_h)
+        add(TEXT_SAFE_TOP + (TEXT_SAFE_BOTTOM - TEXT_SAFE_TOP - block_h) // 2)
+
+    for y in candidates:
+        candidate_rect = text_rect(center_x, y, block_w, block_h)
+        if not any(rects_intersect(candidate_rect, region) for region in regions):
+            return y
+    return clamped_preferred
+
+
+def native_sticker_layout(
     draw: ImageDraw.ImageDraw,
-    y: int,
     text: str,
     max_width: int,
     max_height: int,
     start: int,
     minimum: int,
-    *,
-    center_x: int = W // 2,
-) -> int:
+) -> tuple[object, list[str], int, int, int]:
     fnt, lines, line_h = fit_font(
         draw,
         text,
@@ -291,6 +456,27 @@ def draw_native_sticker_text(
         loader=native_font,
         line_height=1.04,
     )
+    pad_x = 20
+    pad_y = 5
+    gap = -4
+    widths = [text_size(draw, line, fnt)[0] + pad_x * 2 for line in lines]
+    block_w = max(widths, default=0)
+    block_h = sum(line_h + pad_y * 2 for _ in lines) + gap * max(0, len(lines) - 1)
+    return fnt, lines, line_h, block_w, block_h
+
+
+def draw_native_sticker_text(
+    draw: ImageDraw.ImageDraw,
+    y: int,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    *,
+    center_x: int = W // 2,
+) -> int:
+    fnt, lines, line_h, _, _ = native_sticker_layout(draw, text, max_width, max_height, start, minimum)
     pad_x = 20
     pad_y = 5
     gap = -4
@@ -316,6 +502,31 @@ def draw_native_sticker_text(
     return cursor
 
 
+def native_stroked_layout(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    stroke_width: int,
+) -> tuple[object, list[str], int, int, int]:
+    fnt, lines, line_h = fit_font(
+        draw,
+        text,
+        max_width=max_width,
+        max_height=max_height,
+        start=start,
+        minimum=minimum,
+        bold=True,
+        loader=native_font,
+        line_height=1.02,
+    )
+    block_w = max((text_size(draw, line, fnt)[0] + 2 * stroke_width for line in lines), default=0)
+    block_h = len(lines) * line_h
+    return fnt, lines, line_h, block_w, block_h
+
+
 def draw_native_stroked_text(
     draw: ImageDraw.ImageDraw,
     y: int,
@@ -328,17 +539,7 @@ def draw_native_stroked_text(
     stroke_width: int,
     center_x: int = W // 2,
 ) -> int:
-    fnt, lines, line_h = fit_font(
-        draw,
-        text,
-        max_width=max_width,
-        max_height=max_height,
-        start=start,
-        minimum=minimum,
-        bold=True,
-        loader=native_font,
-        line_height=1.02,
-    )
+    fnt, lines, line_h, _, _ = native_stroked_layout(draw, text, max_width, max_height, start, minimum, stroke_width)
     return draw_centered_stroked(
         draw,
         center_x,
@@ -350,6 +551,252 @@ def draw_native_stroked_text(
         line_h=line_h,
         stroke_width=stroke_width,
     )
+
+
+def scaled_text_width(draw: ImageDraw.ImageDraw, text: str, fnt, x_scale: float) -> int:
+    return round(text_size(draw, text, fnt)[0] * x_scale)
+
+
+def wrap_lines_scaled(draw: ImageDraw.ImageDraw, text: str, fnt, max_width: int, x_scale: float) -> list[str]:
+    lines: list[str] = []
+    for para in str(text).splitlines() or [""]:
+        words = para.split()
+        if not words:
+            lines.append("")
+            continue
+        current = words[0]
+        for word in words[1:]:
+            test = f"{current} {word}"
+            if scaled_text_width(draw, test, fnt, x_scale) <= max_width:
+                current = test
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines
+
+
+def fit_font_scaled(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    *,
+    x_scale: float,
+    line_height: float = 1.04,
+) -> tuple[object, list[str], int]:
+    for size in range(start, minimum - 1, -2):
+        fnt = native_font(size, bold=True)
+        lines = wrap_lines_scaled(draw, text, fnt, max_width, x_scale)
+        line_h = math.ceil(size * line_height)
+        total_h = len(lines) * line_h
+        if total_h <= max_height and all(scaled_text_width(draw, line, fnt, x_scale) <= max_width for line in lines):
+            return fnt, lines, line_h
+    fnt = native_font(minimum, bold=True)
+    return fnt, wrap_lines_scaled(draw, text, fnt, max_width, x_scale), math.ceil(minimum * line_height)
+
+
+def scaled_stroked_line_height(draw: ImageDraw.ImageDraw, line: str, fnt, stroke_width: int) -> int:
+    bbox = draw.textbbox((0, 0), line, font=fnt, stroke_width=stroke_width)
+    return bbox[3] - bbox[1] + 22
+
+
+def tiktok_text_layout(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    *,
+    stroke_width: int,
+    x_scale: float,
+    line_height: float,
+) -> tuple[object, list[str], int, int, int]:
+    fnt, lines, line_h = fit_font_scaled(
+        draw,
+        text,
+        max_width=max_width,
+        max_height=max_height,
+        start=start,
+        minimum=minimum,
+        x_scale=x_scale,
+        line_height=line_height,
+    )
+    block_w = max(
+        (round((text_size(draw, line, fnt)[0] + 24 + 2 * stroke_width) * x_scale) for line in lines),
+        default=0,
+    )
+    block_h = sum(max(line_h, scaled_stroked_line_height(draw, line, fnt, stroke_width) - 10) for line in lines)
+    return fnt, lines, line_h, block_w, block_h
+
+
+def draw_scaled_stroked_line(
+    base: Image.Image,
+    center_x: int,
+    y: int,
+    line: str,
+    fnt,
+    *,
+    fill: tuple[int, int, int],
+    stroke_width: int,
+    stroke_fill: tuple[int, int, int],
+    x_scale: float,
+) -> int:
+    bbox = ImageDraw.Draw(base).textbbox((0, 0), line, font=fnt, stroke_width=stroke_width)
+    w = bbox[2] - bbox[0] + 24
+    h = bbox[3] - bbox[1] + 22
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.text(
+        (12 - bbox[0], 9 - bbox[1]),
+        line,
+        font=fnt,
+        fill=fill,
+        stroke_width=stroke_width,
+        stroke_fill=stroke_fill,
+    )
+    if x_scale != 1:
+        layer = layer.resize((round(layer.width * x_scale), layer.height), Image.Resampling.BICUBIC)
+    base.alpha_composite(layer, (center_x - layer.width // 2, y))
+    return layer.height
+
+
+def draw_tiktok_text_block(
+    canvas: Image.Image,
+    y: int,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    *,
+    fill: tuple[int, int, int] = (255, 255, 255),
+    stroke_width: int = 3,
+    x_scale: float = 0.92,
+    center_x: int = W // 2,
+    line_height: float = 1.02,
+) -> int:
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    fnt, lines, line_h, _, _ = tiktok_text_layout(
+        draw,
+        text,
+        max_width=max_width,
+        max_height=max_height,
+        start=start,
+        minimum=minimum,
+        stroke_width=stroke_width,
+        x_scale=x_scale,
+        line_height=line_height,
+    )
+    cursor = y
+    for line in lines:
+        height = draw_scaled_stroked_line(
+            canvas,
+            center_x,
+            cursor,
+            line,
+            fnt,
+            fill=fill,
+            stroke_width=stroke_width,
+            stroke_fill=(0, 0, 0),
+            x_scale=x_scale,
+        )
+        cursor += max(line_h, height - 10)
+    return cursor
+
+
+def place_tiktok_text_block(
+    canvas: Image.Image,
+    preferred_y: int,
+    text: str,
+    max_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+    slide: dict,
+    *,
+    fill: tuple[int, int, int] = (255, 255, 255),
+    stroke_width: int = 3,
+    x_scale: float = 0.92,
+    center_x: int = W // 2,
+    line_height: float = 1.02,
+    default_position: str = "auto",
+) -> int:
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    _, _, _, block_w, block_h = tiktok_text_layout(
+        draw,
+        text,
+        max_width=max_width,
+        max_height=max_height,
+        start=start,
+        minimum=minimum,
+        stroke_width=stroke_width,
+        x_scale=x_scale,
+        line_height=line_height,
+    )
+    y = choose_text_y(preferred_y, block_w, block_h, slide, center_x=center_x, default_position=default_position)
+    return draw_tiktok_text_block(
+        canvas,
+        y,
+        text,
+        max_width,
+        max_height,
+        start,
+        minimum,
+        fill=fill,
+        stroke_width=stroke_width,
+        x_scale=x_scale,
+        center_x=center_x,
+        line_height=line_height,
+    )
+
+
+def render_tiktok_slide(spec: dict, slide: dict, canvas: Image.Image, image_path: Path | None) -> None:
+    if slide["role"] == "cover":
+        text = slide.get("text", spec["cover_text"])
+        place_tiktok_text_block(canvas, 220, text, W - 160, 450, 62, 40, slide, stroke_width=3, x_scale=0.91)
+        return
+
+    if slide["role"] == "cta":
+        headline = slide.get("headline", "save this")
+        body = slide.get("text", spec.get("final_cta", ""))
+        y = 1040 if image_path else 360
+    else:
+        headline = slide.get("headline") or slide.get("text", "")
+        body = slide.get("text", "")
+        y = 280 if slide["slide"] % 2 else 330
+
+    y = place_tiktok_text_block(
+        canvas,
+        y,
+        headline,
+        W - 190,
+        170,
+        48,
+        32,
+        slide,
+        fill=(255, 248, 191),
+        stroke_width=3,
+        x_scale=0.92,
+    )
+    if body:
+        place_tiktok_text_block(
+            canvas,
+            y + 42,
+            body,
+            W - 190,
+            360 if slide["role"] != "cta" else 300,
+            38,
+            27,
+            slide,
+            fill=(255, 255, 255),
+            stroke_width=2,
+            x_scale=0.92,
+            line_height=1.04,
+        )
 
 
 def draw_native_box(draw: ImageDraw.ImageDraw, y: int, headline: str, body: str | None, palette: dict, center: bool = True) -> int:
@@ -415,22 +862,37 @@ def render_native_slide(spec: dict, slide: dict, out_path: Path, image_path: Pat
     canvas = img.convert("RGBA")
     draw = ImageDraw.Draw(canvas, "RGBA")
 
+    if text_mode == "tiktok":
+        render_tiktok_slide(spec, slide, canvas, image_path)
+        canvas.convert("RGB").save(out_path, "PNG", optimize=True)
+        return
+
     if slide["role"] == "cover":
         text = slide.get("text", spec["cover_text"])
-        draw_native_stroked_text(draw, 230, text, W - 160, 500, 62, 38, stroke_width=5)
+        _, _, _, block_w, block_h = native_stroked_layout(draw, text, W - 160, 500, 62, 38, 5)
+        y = choose_text_y(230, block_w, block_h, slide)
+        draw_native_stroked_text(draw, y, text, W - 160, 500, 62, 38, stroke_width=5)
     elif slide["role"] == "cta":
         text = f"{slide.get('headline', 'Make scrolling harder')}\n{slide.get('text', spec.get('final_cta', ''))}"
         y = 260 if not image_path else 1040
         if text_mode == "stickers":
+            _, _, _, block_w, block_h = native_sticker_layout(draw, text, W - 360, 560, 40, 26)
+            y = choose_text_y(y, block_w, block_h, slide)
             draw_native_sticker_text(draw, y, text, W - 360, 560, 40, 26)
         else:
+            _, _, _, block_w, block_h = native_stroked_layout(draw, text, W - 170, 560, 42, 28, 4)
+            y = choose_text_y(y, block_w, block_h, slide)
             draw_native_stroked_text(draw, y, text, W - 170, 560, 42, 28, stroke_width=4)
     else:
         text = f"{slide.get('headline') or slide.get('text', '')}\n{slide.get('text', '')}".strip()
         y = 230 if slide["slide"] % 2 else 300
         if text_mode == "stickers":
+            _, _, _, block_w, block_h = native_sticker_layout(draw, text, W - 360, 620, 40, 26)
+            y = choose_text_y(y, block_w, block_h, slide)
             draw_native_sticker_text(draw, y, text, W - 360, 620, 40, 26)
         else:
+            _, _, _, block_w, block_h = native_stroked_layout(draw, text, W - 170, 620, 42, 28, 4)
+            y = choose_text_y(y, block_w, block_h, slide)
             draw_native_stroked_text(draw, y, text, W - 170, 620, 42, 28, stroke_width=4)
 
     # No baked-in counter: TikTok adds carousel UI natively.
@@ -510,13 +972,13 @@ def stable_seed(value: str) -> int:
     return int(digest[:12], 16)
 
 
-def choose_image(slide: dict, hook_bank: list[Path], body_bank: list[Path], offset: int) -> Path | None:
+def choose_image(slide: dict, hook_bank: list[Path], body_bank: list[Path], hook_offset: int, body_offset: int) -> Path | None:
     if slide["role"] == "cover" and hook_bank:
-        return hook_bank[(offset + slide["slide"] - 1) % len(hook_bank)]
+        return hook_bank[(hook_offset + slide["slide"] - 1) % len(hook_bank)]
     if body_bank:
-        return body_bank[(offset + slide["slide"] - 1) % len(body_bank)]
+        return body_bank[(body_offset + slide["slide"] - 1) % len(body_bank)]
     if hook_bank:
-        return hook_bank[(offset + slide["slide"] - 1) % len(hook_bank)]
+        return hook_bank[(hook_offset + slide["slide"] - 1) % len(hook_bank)]
     return None
 
 
@@ -557,16 +1019,21 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
     slide_paths = []
     seed = stable_seed(spec.get("title", spec_path.stem))
     bank_size = max(len(hook_bank), len(body_bank), 1)
-    offset = seed % bank_size
+    hook_offset = (seed + int(spec.get("hook_image_offset", 0))) % max(len(hook_bank), 1)
+    body_offset = (seed + int(spec.get("body_image_offset", 0))) % max(len(body_bank), 1)
     for slide in spec["slides"]:
         out_path = deck_dir / f"slide_{slide['slide']:02d}.png"
-        image_path = choose_image(slide, hook_bank, body_bank, offset)
+        image_path = choose_image(slide, hook_bank, body_bank, hook_offset, body_offset)
         render_slide(spec, slide, out_path, image_path, seed + slide["slide"], style, native_text_mode)
         slide_paths.append(out_path)
 
     caption_path = deck_dir / "caption.txt"
     caption_path.write_text(spec.get("caption", ""), encoding="utf-8")
     prompt_path = write_image_prompt_sheet(spec, deck_dir)
+    slides_zip = zip_entries(
+        deck_dir / "slides.zip",
+        [(path, path.name) for path in slide_paths],
+    )
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source_spec": rel(spec_path),
@@ -576,6 +1043,7 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "slides": [rel(path) for path in slide_paths],
+        "slides_zip": rel(slides_zip),
         "postiz_note": "Review these files, then schedule as a Postiz draft only. Do not pass --live unless explicitly approved.",
     }
     manifest_path = deck_dir / "render-manifest.json"
@@ -585,6 +1053,7 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "title": spec.get("title"),
         "output_dir": rel(deck_dir),
         "slides": [rel(path) for path in slide_paths],
+        "slides_zip": rel(slides_zip),
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "preview": rel(deck_dir / "preview-contact-sheet.png"),
@@ -595,11 +1064,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Render Blob carousel specs to 1080x1920 PNGs.")
     parser.add_argument("--spec", help="Single carousel JSON spec.")
     parser.add_argument("--in-dir", help="Directory of carousel JSON specs.")
-    parser.add_argument("--out-root", help="Output root. Defaults to workspace/blob-production/ready/YYYY-MM-DD.")
+    parser.add_argument("--out-root", help="Output root. Defaults to workspace/accounts/blob/production/ready/YYYY-MM-DD.")
     parser.add_argument("--hook-bank", help="Optional local image bank for cover/hook slides.")
     parser.add_argument("--image-bank", help="Optional local image bank for body/CTA slides.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native", help="native = basic TikTok text overlays on photos; editorial = branded template.")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers"], default="stroked", help="Native overlay treatment. `stroked` is the premium TikTok-like default; `stickers` uses white background strips.")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="stroked", help="Native overlay treatment. `tiktok` uses narrower rounded native-style text; `stroked` is the older premium default; `stickers` uses white background strips.")
     parser.add_argument("--require-images", action="store_true", help="Fail if no photo-bank images are found.")
     parser.add_argument("--limit", type=int, help="Limit number of decks rendered from --in-dir.")
     parser.add_argument("--date", default=date.today().isoformat())
@@ -618,7 +1087,7 @@ def main() -> None:
     body_bank = image_files((REPO_ROOT / args.image_bank) if args.image_bank and not Path(args.image_bank).is_absolute() else Path(args.image_bank) if args.image_bank else None)
     if args.require_images and not (hook_bank or body_bank):
         c.fail(
-            "No image-bank photos found. Add images to workspace/blob-production/photo-banks/hooks or lifestyle, or omit --require-images for a layout-only test render.",
+            "No image-bank photos found. Add images to workspace/accounts/blob/production/photo-banks/hooks or lifestyle, or omit --require-images for a layout-only test render.",
             code="missing_photo_bank",
         )
 
@@ -628,7 +1097,10 @@ def main() -> None:
         in_dir = Path(args.in_dir)
         if not in_dir.is_absolute():
             in_dir = REPO_ROOT / in_dir
-        spec_paths = sorted(p for p in in_dir.glob("*.json") if p.name != "batch-manifest.json")
+        spec_paths = sorted(
+            p for p in in_dir.glob("*.json")
+            if not p.name.endswith("manifest.json")
+        )
     spec_paths = [p if p.is_absolute() else REPO_ROOT / p for p in spec_paths]
     if args.limit:
         spec_paths = spec_paths[: args.limit]
@@ -636,6 +1108,13 @@ def main() -> None:
         c.fail("No carousel JSON specs found.", code="not_found")
 
     rendered = [render_spec(path, out_root, hook_bank, body_bank, args.style, args.native_text_mode) for path in spec_paths]
+    batch_entries: list[tuple[Path, str]] = []
+    for item in rendered:
+        deck_name = Path(item["output_dir"]).name
+        for slide in item.get("slides", []):
+            slide_path = REPO_ROOT / slide
+            batch_entries.append((slide_path, f"{deck_name}/{slide_path.name}"))
+    batch_slides_zip = zip_entries(out_root / "all-carousel-slides.zip", batch_entries) if batch_entries else None
     batch_manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "output_root": rel(out_root),
@@ -644,6 +1123,7 @@ def main() -> None:
         "native_text_mode": args.native_text_mode if args.style == "native" else None,
         "hook_bank_count": len(hook_bank),
         "image_bank_count": len(body_bank),
+        "batch_slides_zip": rel(batch_slides_zip) if batch_slides_zip else None,
         "rendered": rendered,
     }
     (out_root / "render-batch-manifest.json").write_text(

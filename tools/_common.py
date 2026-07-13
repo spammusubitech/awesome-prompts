@@ -1,4 +1,4 @@
-"""Shared harness for awesome-prompts agent tools.
+"""Shared harness for automatic-ugc-carousels agent tools.
 
 Every tool follows the same contract so the agent can call any of them the same way:
 

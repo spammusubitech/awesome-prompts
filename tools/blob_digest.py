@@ -25,8 +25,9 @@ import _common as c
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_READY_LATEST = REPO_ROOT / "workspace" / "blob-production" / "ready" / "latest"
-DEFAULT_TRENDWATCH = REPO_ROOT / "workspace" / "blob-trendwatch"
+DEFAULT_ACCOUNT_ROOT = REPO_ROOT / "workspace" / "accounts" / "blob"
+DEFAULT_READY_LATEST = DEFAULT_ACCOUNT_ROOT / "production" / "ready" / "latest"
+DEFAULT_TRENDWATCH = DEFAULT_ACCOUNT_ROOT / "trendwatch"
 
 
 def rel(path: Path | None) -> str | None:
@@ -523,6 +524,7 @@ def collect_packs(run_manifest: dict, limit: int) -> list[dict]:
         preview = REPO_ROOT / item["preview"]
         caption = REPO_ROOT / item["caption"]
         prompts = REPO_ROOT / item["image_prompts"]
+        slides_zip = REPO_ROOT / item["slides_zip"] if item.get("slides_zip") else output_dir / "slides.zip"
         packs.append({
             "rank": idx,
             "title": item.get("title") or output_dir.name,
@@ -532,6 +534,7 @@ def collect_packs(run_manifest: dict, limit: int) -> list[dict]:
             "preview_abs": str(preview),
             "caption": rel(caption),
             "image_prompts": rel(prompts),
+            "slides_zip": rel(slides_zip),
             "slides": item.get("slides", []),
             "caption_preview": first_caption_line(caption),
         })
@@ -682,6 +685,7 @@ def write_digest_markdown(path: Path, digest: dict) -> None:
             f"- **Folder**: `{pack['output_dir_abs']}`",
             f"- **Caption**: `{pack['caption']}`",
             f"- **Image prompts**: `{pack['image_prompts']}`",
+            f"- **Slides ZIP**: `{pack.get('slides_zip', '')}`",
             f"- **Caption preview**: {pack['caption_preview']}",
             "",
         ])
@@ -879,6 +883,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
             <p>{escape(pack.get("caption_preview"))}</p>
             <div class="actions">
               <a class="button primary" href="{href_from(base_dir, pack.get("output_dir"))}">deck folder</a>
+              <a class="button" href="{href_from(base_dir, pack.get("slides_zip"))}">download slides zip</a>
               <a class="button" href="{href_from(base_dir, pack.get("caption"))}">caption</a>
               <a class="button" href="{href_from(base_dir, pack.get("image_prompts"))}">image prompts</a>
             </div>
@@ -890,6 +895,12 @@ def write_digest_html(path: Path, digest: dict) -> None:
         f"{live_count} live ranked source link{'s' if live_count != 1 else ''} included after excluding {seed_exclusion_count} seed URL{'s' if seed_exclusion_count != 1 else ''}, {seed_account_exclusion_count} seed-account row{'s' if seed_account_exclusion_count != 1 else ''}, and applying a max of {digest.get('max_per_account')} per account."
         if live_count else
         f"No eligible non-seed live outperformers found in this run. Excluded {seed_exclusion_count} exact seed URL{'s' if seed_exclusion_count != 1 else ''} and {seed_account_exclusion_count} row{'s' if seed_account_exclusion_count != 1 else ''} from seed accounts. This means the current collection has not mined enough beyond the seed creators yet."
+    )
+    batch_slides_zip = digest.get("batch_slides_zip")
+    batch_slides_zip_html = (
+        f'<a class="button primary" href="{href_from(base_dir, batch_slides_zip)}">download all slides</a>'
+        if batch_slides_zip else
+        ""
     )
     page = f"""<!doctype html>
 <html lang="en">
@@ -1063,6 +1074,7 @@ def write_digest_html(path: Path, digest: dict) -> None:
       </div>
       <div class="actions">
         <a class="button primary" href="{href_from(base_dir, digest.get('review_page'))}">review dashboard</a>
+        {batch_slides_zip_html}
         <a class="button" href="{href_from(base_dir, digest.get('trend_report'))}">trend report</a>
         <a class="button" href="{href_from(base_dir, digest.get('collection_status'))}">collection status</a>
       </div>
@@ -1193,6 +1205,7 @@ def main() -> None:
         "thumbnail_cache_dir": rel(thumbnail_cache_dir),
         "thumbnail_summary": thumbnail_summary,
         "run_manifest": rel(run_manifest_path),
+        "batch_slides_zip": (run_manifest.get("render") or {}).get("batch_slides_zip") or run_manifest.get("batch_slides_zip"),
         "trend_report": rel(trend_report),
         "collection_status": rel(collection_status),
         "review_page": rel(review_page),

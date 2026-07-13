@@ -25,11 +25,12 @@ import _common as c
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_IDEAS_DIR = REPO_ROOT / "workspace" / "blob-trendwatch" / "ideas"
-DEFAULT_CAROUSELS_ROOT = REPO_ROOT / "workspace" / "blob-production" / "carousels"
-DEFAULT_READY_ROOT = REPO_ROOT / "workspace" / "blob-production" / "ready"
-DEFAULT_HOOK_BANK = REPO_ROOT / "workspace" / "blob-production" / "photo-banks" / "hooks"
-DEFAULT_IMAGE_BANK = REPO_ROOT / "workspace" / "blob-production" / "photo-banks" / "lifestyle"
+DEFAULT_ACCOUNT_ROOT = REPO_ROOT / "workspace" / "accounts" / "blob"
+DEFAULT_IDEAS_DIR = DEFAULT_ACCOUNT_ROOT / "trendwatch" / "ideas"
+DEFAULT_CAROUSELS_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
+DEFAULT_READY_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "ready"
+DEFAULT_HOOK_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "hooks"
+DEFAULT_IMAGE_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "lifestyle"
 CODEX_PYTHON = Path.home() / ".cache" / "codex-runtimes" / "codex-primary-runtime" / "dependencies" / "python" / "bin" / "python3"
 
 
@@ -125,7 +126,7 @@ def write_review_page(
     review_dir.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(timezone.utc).isoformat()
     rendered = render_data.get("rendered", [])
-    research_dir = REPO_ROOT / "workspace" / "blob-trendwatch"
+    research_dir = DEFAULT_ACCOUNT_ROOT / "trendwatch"
     run_date = run_manifest["date"]
     research_links = [
         ("Ideas file", ideas_file),
@@ -140,6 +141,7 @@ def write_review_page(
         preview = REPO_ROOT / item["preview"]
         caption = REPO_ROOT / item["caption"]
         prompts = REPO_ROOT / item["image_prompts"]
+        slides_zip = REPO_ROOT / item["slides_zip"] if item.get("slides_zip") else deck_dir / "slides.zip"
         source_spec = None
         manifest_path = deck_dir / "render-manifest.json"
         if manifest_path.exists():
@@ -160,6 +162,7 @@ def write_review_page(
                 {maybe_link(review_dir, "deck folder", deck_dir)}
                 {maybe_link(review_dir, "caption", caption)}
                 {maybe_link(review_dir, "image prompts", prompts)}
+                {maybe_link(review_dir, "download slides zip", slides_zip)}
                 {maybe_link(review_dir, "source spec", source_spec) if source_spec else ""}
               </div>
               <div class="slides">{' '.join(slide_links)}</div>
@@ -172,6 +175,8 @@ def write_review_page(
         f"<li>{maybe_link(review_dir, label, path)}</li>" for label, path in research_links
     )
     command_html = html.escape(run_manifest["command"])
+    batch_zip = REPO_ROOT / render_data["batch_slides_zip"] if render_data.get("batch_slides_zip") else None
+    batch_zip_html = maybe_link(review_dir, "download all slides", batch_zip) if batch_zip else "<span>download all slides not found</span>"
     page = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -258,6 +263,7 @@ def write_review_page(
       <p><strong>Generated:</strong> {html.escape(generated_at)}</p>
       <p><strong>Specs:</strong> {maybe_link(review_dir, rel(spec_dir), spec_dir)}</p>
       <p><strong>Rendered output:</strong> {maybe_link(review_dir, rel(ready_dir), ready_dir)}</p>
+      <p><strong>Batch download:</strong> {batch_zip_html}</p>
       <p><strong>Command:</strong> <code>{command_html}</code></p>
       <h3>Research Inputs</h3>
       <ul>{research_html}</ul>
@@ -276,17 +282,17 @@ def write_review_page(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate Blob carousel specs, render slides, and write a latest review page.")
-    parser.add_argument("--ideas-file", help="Ideas markdown file. Defaults to latest workspace/blob-trendwatch/ideas/*.md.")
+    parser.add_argument("--ideas-file", help="Ideas markdown file. Defaults to latest workspace/accounts/blob/trendwatch/ideas/*.md.")
     parser.add_argument("--date", default=date.today().isoformat(), help="Batch date used for default folders.")
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--cta-policy", choices=["all", "mixed", "none"], default="mixed")
     parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK))
     parser.add_argument("--image-bank", default=rel(DEFAULT_IMAGE_BANK))
-    parser.add_argument("--carousels-dir", help="Spec output directory. Defaults to workspace/blob-production/carousels/YYYY-MM-DD.")
-    parser.add_argument("--ready-dir", help="Rendered output directory. Defaults to workspace/blob-production/ready/YYYY-MM-DD-photo-bank.")
+    parser.add_argument("--carousels-dir", help="Spec output directory. Defaults to workspace/accounts/blob/production/carousels/YYYY-MM-DD.")
+    parser.add_argument("--ready-dir", help="Rendered output directory. Defaults to workspace/accounts/blob/production/ready/YYYY-MM-DD-photo-bank.")
     parser.add_argument("--review-dir", default=rel(DEFAULT_READY_ROOT / "latest"), help="Review page directory.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers"], default="stroked")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
     parser.add_argument("--allow-placeholder-images", action="store_true", help="Render layout-only fallback images if photo banks are empty.")
     parser.add_argument("--python", default=default_python(), help="Python interpreter used for child tools.")
     args = parser.parse_args()
@@ -301,7 +307,7 @@ def main() -> None:
     total_images = image_count(hook_bank) + image_count(image_bank)
     if total_images == 0 and not args.allow_placeholder_images:
         c.fail(
-            "No photo-bank images found. Add images to workspace/blob-production/photo-banks/hooks or lifestyle, or pass --allow-placeholder-images.",
+            "No photo-bank images found. Add images to workspace/accounts/blob/production/photo-banks/hooks or lifestyle, or pass --allow-placeholder-images.",
             code="missing_photo_bank",
         )
 
@@ -368,6 +374,7 @@ def main() -> None:
         "ready_dir": rel(ready_dir),
         "review_page": rel(review_page),
         "photo_bank_images": total_images,
+        "batch_slides_zip": render_data.get("batch_slides_zip"),
         "native_text_mode": args.native_text_mode,
     })
 

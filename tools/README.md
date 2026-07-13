@@ -1,4 +1,4 @@
-# Tools — the agent's toolbox
+# Tools — Automatic UGC Carousels
 
 Universal, composable helper tools the agent calls **on demand** while running
 the skills. Each tool is a standalone Python CLI with one job. They share one
@@ -47,16 +47,17 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 | [`blob_carousel_briefs.py`](blob_carousel_briefs.py) | offline | Blob-specific idea → 7-slide carousel markdown/JSON specs with mixed CTA support. | `--ideas-file --limit --cta-policy` |
 | [`blob_render_carousel.py`](blob_render_carousel.py) | offline | Render Blob carousel JSON specs to native TikTok-style 1080×1920 PNG slides using local photo banks. | `--spec/--in-dir --hook-bank --image-bank --style native` |
 | [`blob_make_pack.py`](blob_make_pack.py) | offline | One-command Blob production pack: latest ideas → specs → rendered slides → `ready/latest/index.html` review dashboard. | `--ideas-file --limit --date` |
+| [`blob_manual_pack.py`](blob_manual_pack.py) | offline | Human-gated Blob workflow: approved Markdown copy → JSON specs → optional rendered slides + review page. | `--copy-file --campaign --render` |
 | [`blob_digest.py`](blob_digest.py) | offline | Surface non-seed outperformer signals split by video vs carousel/photo, excluding seed accounts by default, with cached source thumbnails, post-ready packs, and a Slack-shaped payload preview. | `--run-manifest --seed-url-file --include-keyword --max-per-account --fetch-thumbnails` |
 | [`busydadfinance_make_pack.py`](busydadfinance_make_pack.py) | offline | One-command Busydadfinance seed pack: finance/parent signals → rendered carousel packs → HTML digest. | `--date --limit` |
 | [`gen_video.py`](gen_video.py) | net·key | Kling (fal.ai) image→video clip. | `--image --prompt --duration` |
-| [`caption_composite.py`](caption_composite.py) | offline | Composite caption text onto a photo with platform-safe margins (PIL). Free, re-renderable. | `--image --text --position --box` |
+| [`caption_composite.py`](caption_composite.py) | offline | Composite caption text onto a photo with 15% top/bottom text bands and optional avoid boxes (PIL). Free, re-renderable. | `--image --text --position --avoid-boxes --box` |
 | [`render_video.py`](render_video.py) | net·node | Assemble the final 9:16 video: animated **hook (~3s) + app demo**, via Remotion. `--dry-run` to preview props. | `--demo --hook-text --hook-media --hook-seconds --out` |
 
 ### Distribute & QA
 | Tool | Type | One-liner | Key flags |
 |---|---|---|---|
-| [`safe_zones.py`](safe_zones.py) | offline | Audit a creative vs Meta/TikTok safe zones, crop-survival, thumbnail readability. | `--image --text-boxes --target-ratio` |
+| [`safe_zones.py`](safe_zones.py) | offline | Audit a creative vs 15% text bands, side safe zones, crop-survival, thumbnail readability. | `--image --text-boxes --target-ratio` |
 | [`schedule_post.py`](schedule_post.py) | net·key | Schedule a carousel/video via Postiz, AI-disclosure on. **Defaults to `--dry-run`.** | `--list-channels --channel-id --when --live` |
 
 ## Env keys (only for `key` tools)
@@ -83,6 +84,18 @@ python3 tools/caption_composite.py --image cover.png --text "one blazer, 5 fits"
 python3 tools/safe_zones.py --image slide_01.png
 python3 tools/schedule_post.py --channel-id abc --when 2026-07-02T08:30:00 \
     --caption "$(cat caption.txt)" --media slide_01.png    # dry-run by default; add --live after the gate
+
+# 4b) Manual Blob carousel flow: approved copy → rendered pack
+python3 tools/blob_manual_pack.py \
+    --copy-file workspace/accounts/blob/production/copy-review/approved/adhd-doomscrolling.md \
+    --campaign adhd-doomscrolling \
+    --hook-bank workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible \
+    --image-bank workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless \
+    --render --require-images
+
+# For exercise/running carousels, use:
+#   --hook-bank workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible
+#   --image-bank workspace/accounts/blob/production/photo-banks/exercise/body/faceless
 
 # 5) Assemble a hook+demo video (Remotion) — first run auto-installs node deps
 python3 tools/render_video.py --demo demo.mp4 --hook-text "your closet before vs after" \

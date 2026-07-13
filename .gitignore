@@ -1,6 +1,34 @@
-# Local working state — NEVER commit (this repo is public/shareable).
-# Product briefs, competitor intel, experiment logs, generated creatives.
-workspace/
+# Local working state — product briefs, competitor intel, generated creatives.
+workspace/*
+
+# Keep reusable account scaffolding/machinery commit-able under the new layout.
+!workspace/accounts/
+!workspace/accounts/**/
+workspace/accounts/**/carousels/
+workspace/accounts/**/copy-review/
+workspace/accounts/**/ready/
+workspace/accounts/**/trendwatch/
+workspace/accounts/**/manual-urls/*
+!workspace/accounts/**/manual-urls/README.md
+workspace/accounts/**/photo-banks/*
+!workspace/accounts/**/photo-banks/README.md
+!workspace/accounts/**/photo-banks/pinterest-inspired-sourcing.md
+!workspace/accounts/**/photo-banks/hooks/
+workspace/accounts/**/photo-banks/hooks/*
+!workspace/accounts/**/photo-banks/hooks/.gitkeep
+!workspace/accounts/**/photo-banks/lifestyle/
+workspace/accounts/**/photo-banks/lifestyle/*
+!workspace/accounts/**/photo-banks/lifestyle/.gitkeep
+!workspace/accounts/**/photo-banks/product/
+workspace/accounts/**/photo-banks/product/*
+!workspace/accounts/**/photo-banks/product/.gitkeep
+!workspace/accounts/**/scheduling/
+!workspace/accounts/**/scheduling/dry-run-example.md
+!workspace/accounts/**/templates/
+!workspace/accounts/**/templates/**
+!workspace/accounts/**/README.md
+!workspace/accounts/**/style-guide.md
+!workspace/accounts/**/youtube-transcript-playbook.md
 
 # Skill working-state files (product-specific; created per the skill docs).
 skills/*/brief.md

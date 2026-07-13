@@ -196,20 +196,36 @@ That creates:
 Outputs land in:
 
 ```text
-workspace/blob-production/ready/YYYY-MM-DD/{carousel-slug}/
+workspace/accounts/blob/production/ready/YYYY-MM-DD/{carousel-slug}/
 ```
 
-If you have local faceless lifestyle photos, put them in the photo banks and render with:
+If you have local lifestyle photos, choose banks by the carousel topic. Use exactly one face-visible image as the title slide hook, then keep body slides mostly no-person/no-face.
+
+For focus, ADHD, doomscrolling, deep-work, or routine carousels:
 
 ```bash
 /Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
   tools/blob_render_carousel.py \
-  --in-dir workspace/blob-production/carousels/2026-07-05 \
-  --hook-bank workspace/blob-production/photo-banks/hooks \
-  --image-bank workspace/blob-production/photo-banks/lifestyle \
+  --in-dir workspace/accounts/blob/production/carousels/2026-07-05 \
+  --hook-bank workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible \
+  --image-bank workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless \
   --style native \
   --require-images
 ```
+
+For exercise/running carousels:
+
+```bash
+/Users/brianmoriyama/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
+  tools/blob_render_carousel.py \
+  --in-dir workspace/accounts/blob/production/carousels/2026-07-05 \
+  --hook-bank workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible \
+  --image-bank workspace/accounts/blob/production/photo-banks/exercise/body/faceless \
+  --style native \
+  --require-images
+```
+
+For social/city lifestyle hooks, use `photo-banks/city-social/hooks/face-visible` as the hook bank and pair it with a faceless body bank that matches the actual topic. If you intentionally want one or two face-hidden body images, point `--image-bank` at a topic's parent `body/` folder; otherwise use `body/faceless`.
 
 For post-ready TikToks, use photo banks. Without photo banks, the renderer creates a layout-only fallback so you can review copy and spacing, but the intended final look is native TikTok text over motivational/aesthetic photos.
 
@@ -246,4 +262,4 @@ For early TikTok accounts, the transcript-inspired recommendation is: generate d
 - `workspace/blob-production/templates/`: Carousel schema/template.
 - `workspace/blob-production/carousels/`: Generated carousel briefs.
 - `workspace/blob-production/ready/`: Post-ready slide PNGs and captions.
-- `workspace/blob-production/photo-banks/`: Optional local image banks for hook/body slides.
+- `workspace/accounts/blob/production/photo-banks/`: Optional local image banks for hook/body slides.

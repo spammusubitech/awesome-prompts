@@ -24,7 +24,7 @@ The repo's [`tools/`](../../tools/README.md) CLIs cover the primitives this skil
 | Step | Tool | Use |
 |---|---|---|
 | 2-3 | `gen_image.py` | The ONE paid step: generate the locked reference (text→image) and each cover (ONE-hop image-edit of that ref) |
-| 4 | `caption_composite.py` | The "text is free" step — composite captions in PIL with 8.5%/10%/10% safe margins; never regenerate a photo to change words |
+| 4 | `caption_composite.py` | The "text is free" step — composite captions in PIL with 8.5% side margins and 15% top/bottom text bands; never regenerate a photo to change words |
 | 5 | `safe_zones.py` | Optional extra gate: verify slides sit inside platform safe zones + read at thumbnail size |
 | 6 | `schedule_post.py` | Batch-schedule via Postiz with AI-disclosure on; **defaults to `--dry-run`, needs `--live` to post** |
 
@@ -229,9 +229,9 @@ NO writing of ANY kind ANYWHERE in the frame.
 doesn't literally bake the caption spec into the photo.
 
 **PIL overlay safe margins** — the caption compositor enforces: left/right safe
-margin = 8.5% of width, top band = 10%, bottom band = 10% (platform UI covers
-those), font auto-fit so nothing ever overflows. Captions can't be misspelled
-or off-grid because they're code, not generation.
+margin = 8.5% of width, top band = 15%, bottom band = 15%, font auto-fit so
+nothing ever overflows. Captions can't be misspelled or off-grid because
+they're code, not generation.
 
 ## Step 4 — Build the carousels
 

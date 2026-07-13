@@ -2,7 +2,7 @@
 """safe_zones — audit a creative against platform safe zones & thumbnail readability.
 
 Bakes prompts/meta-ads-safe-zones.md into a checkable tool. Verifies that no
-critical content sits in the top/bottom 10% UI bands, that a 1:1 -> 4:5 crop
+critical text sits in the top/bottom 15% bands, that a 1:1 -> 4:5 crop
 keeps the subject, and that the creative is still readable as a 300x300
 thumbnail. Pure compute (PIL), no network.
 
@@ -20,8 +20,8 @@ import os
 
 import _common as c
 
-TOP_BAND = 0.10
-BOT_BAND = 0.10
+TOP_BAND = 0.15
+BOT_BAND = 0.15
 SIDE_BAND = 0.085
 
 
@@ -65,9 +65,9 @@ def main():
         for i, (x, y, w, h) in enumerate(boxes):
             intrusions = []
             if y < top:
-                intrusions.append("top_10pct_ui_band")
+                intrusions.append("top_15pct_text_band")
             if y + h > bot:
-                intrusions.append("bottom_10pct_ui_band")
+                intrusions.append("bottom_15pct_text_band")
             if x < side or x + w > W - side:
                 intrusions.append("side_safe_margin")
             if intrusions:

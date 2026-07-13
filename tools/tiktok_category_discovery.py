@@ -8,7 +8,7 @@ by default, and writes URL/handle files that can feed `blob_trendwatch_pass.py`.
 Usage:
   python3 tools/tiktok_category_discovery.py \
       --query "doomscrolling" --query "screen time" \
-      --seed-url-file workspace/blob-production/manual-urls/urls.txt
+      --seed-url-file workspace/accounts/blob/production/manual-urls/urls.txt
 
 The default `auto` provider tries Brave Search or SerpAPI when their API keys
 exist, then falls back to DuckDuckGo's lightweight HTML endpoint. If a provider
@@ -35,7 +35,7 @@ import _common as c
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUT_DIR = REPO_ROOT / "workspace" / "blob-trendwatch" / "discovery"
+DEFAULT_OUT_DIR = REPO_ROOT / "workspace" / "accounts" / "blob" / "trendwatch" / "discovery"
 
 POST_RE = re.compile(
     r"https?://(?:www\.)?tiktok\.com/@[A-Za-z0-9._-]+/(?:video|photo)/\d+",
@@ -213,7 +213,7 @@ def brave_search(query: str, timeout: int, count: int) -> tuple[set[str], set[st
         headers={
             "Accept": "application/json",
             "X-Subscription-Token": api_key,
-            "User-Agent": "awesome-prompts-category-discovery/1.0",
+            "User-Agent": "automatic-ugc-carousels-category-discovery/1.0",
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -237,7 +237,7 @@ def serpapi_search(query: str, timeout: int, count: int) -> tuple[set[str], set[
     )
     request = urllib.request.Request(
         f"https://serpapi.com/search.json?{params}",
-        headers={"User-Agent": "awesome-prompts-category-discovery/1.0"},
+        headers={"User-Agent": "automatic-ugc-carousels-category-discovery/1.0"},
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         payload = json.loads(response.read().decode("utf-8", errors="replace"))
