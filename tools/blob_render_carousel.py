@@ -43,9 +43,9 @@ DEFAULT_IN_DIR = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
 DEFAULT_OUT_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "ready"
 W, H = 1080, 1920
 SAFE_X = 92
-SAFE_TOP = 160
+SAFE_TOP = 210
 SAFE_BOTTOM = 170
-TEXT_EDGE_BAND = 0.15
+TEXT_EDGE_BAND = 0.18
 TEXT_SAFE_TOP = int(H * TEXT_EDGE_BAND)
 TEXT_SAFE_BOTTOM = int(H * (1 - TEXT_EDGE_BAND))
 TEXT_AVOID_GAP = 44
@@ -769,7 +769,36 @@ def render_tiktok_slide(spec: dict, slide: dict, canvas: Image.Image, image_path
         body = slide.get("text", "")
         y = 280 if slide["slide"] % 2 else 330
 
-    y = place_tiktok_text_block(
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    headline_layout = tiktok_text_layout(
+        draw,
+        headline,
+        max_width=W - 190,
+        max_height=170,
+        start=48,
+        minimum=32,
+        stroke_width=3,
+        x_scale=0.92,
+        line_height=1.02,
+    )
+    body_max_height = 360 if slide["role"] != "cta" else 300
+    body_layout = tiktok_text_layout(
+        draw,
+        body,
+        max_width=W - 190,
+        max_height=body_max_height,
+        start=38,
+        minimum=27,
+        stroke_width=2,
+        x_scale=0.92,
+        line_height=1.04,
+    ) if body else None
+    gap = 26 if body else 0
+    block_w = max(headline_layout[3], body_layout[3] if body_layout else 0)
+    block_h = headline_layout[4] + gap + (body_layout[4] if body_layout else 0)
+    y = choose_text_y(y, block_w, block_h, slide)
+
+    y = draw_tiktok_text_block(
         canvas,
         y,
         headline,
@@ -777,21 +806,19 @@ def render_tiktok_slide(spec: dict, slide: dict, canvas: Image.Image, image_path
         170,
         48,
         32,
-        slide,
         fill=(255, 248, 191),
         stroke_width=3,
         x_scale=0.92,
     )
     if body:
-        place_tiktok_text_block(
+        draw_tiktok_text_block(
             canvas,
-            y + 42,
+            y + gap,
             body,
             W - 190,
-            360 if slide["role"] != "cta" else 300,
+            body_max_height,
             38,
             27,
-            slide,
             fill=(255, 255, 255),
             stroke_width=2,
             x_scale=0.92,
@@ -967,6 +994,22 @@ def image_files(path: Path | None) -> list[Path]:
     return sorted(p for p in path.rglob("*") if p.suffix.lower() in exts)
 
 
+def interleave_by_parent(paths: list[Path]) -> list[Path]:
+    buckets: dict[Path, list[Path]] = {}
+    for path in paths:
+        buckets.setdefault(path.parent, []).append(path)
+    ordered_buckets = [buckets[parent] for parent in sorted(buckets)]
+    interleaved: list[Path] = []
+    while ordered_buckets:
+        next_round = []
+        for bucket in ordered_buckets:
+            interleaved.append(bucket.pop(0))
+            if bucket:
+                next_round.append(bucket)
+        ordered_buckets = next_round
+    return interleaved
+
+
 def stable_seed(value: str) -> int:
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
     return int(digest[:12], 16)
@@ -974,12 +1017,28 @@ def stable_seed(value: str) -> int:
 
 def choose_image(slide: dict, hook_bank: list[Path], body_bank: list[Path], hook_offset: int, body_offset: int) -> Path | None:
     if slide["role"] == "cover" and hook_bank:
-        return hook_bank[(hook_offset + slide["slide"] - 1) % len(hook_bank)]
+        return hook_bank[hook_offset % len(hook_bank)]
     if body_bank:
         return body_bank[(body_offset + slide["slide"] - 1) % len(body_bank)]
     if hook_bank:
         return hook_bank[(hook_offset + slide["slide"] - 1) % len(hook_bank)]
     return None
+
+
+def explicit_slide_image(slide: dict) -> Path | None:
+    value = slide.get("image_path")
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    if not path.is_file():
+        c.fail(
+            f"Slide {slide.get('slide')} image not found: {value}",
+            code="not_found",
+            image_path=str(value),
+        )
+    return path
 
 
 def contact_sheet(slide_paths: list[Path], out_path: Path) -> None:
@@ -1012,25 +1071,31 @@ def write_image_prompt_sheet(spec: dict, deck_dir: Path) -> Path:
     return path
 
 
-def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_bank: list[Path], style: str, native_text_mode: str) -> dict:
+def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_bank: list[Path], style: str, native_text_mode: str, skip_zips: bool) -> dict:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     deck_dir = out_root / spec_path.stem
     deck_dir.mkdir(parents=True, exist_ok=True)
     slide_paths = []
+    selected_images = []
     seed = stable_seed(spec.get("title", spec_path.stem))
-    bank_size = max(len(hook_bank), len(body_bank), 1)
-    hook_offset = (seed + int(spec.get("hook_image_offset", 0))) % max(len(hook_bank), 1)
+    # Hook offsets are assigned by manual pack order so covers rotate predictably across a batch.
+    hook_offset = int(spec.get("hook_image_offset", 0)) % max(len(hook_bank), 1)
     body_offset = (seed + int(spec.get("body_image_offset", 0))) % max(len(body_bank), 1)
     for slide in spec["slides"]:
         out_path = deck_dir / f"slide_{slide['slide']:02d}.png"
-        image_path = choose_image(slide, hook_bank, body_bank, hook_offset, body_offset)
+        image_path = explicit_slide_image(slide) or choose_image(slide, hook_bank, body_bank, hook_offset, body_offset)
         render_slide(spec, slide, out_path, image_path, seed + slide["slide"], style, native_text_mode)
         slide_paths.append(out_path)
+        selected_images.append({
+            "slide": slide["slide"],
+            "role": slide.get("role"),
+            "image": rel(image_path) if image_path else None,
+        })
 
     caption_path = deck_dir / "caption.txt"
     caption_path.write_text(spec.get("caption", ""), encoding="utf-8")
     prompt_path = write_image_prompt_sheet(spec, deck_dir)
-    slides_zip = zip_entries(
+    slides_zip = None if skip_zips else zip_entries(
         deck_dir / "slides.zip",
         [(path, path.name) for path in slide_paths],
     )
@@ -1043,7 +1108,8 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "slides": [rel(path) for path in slide_paths],
-        "slides_zip": rel(slides_zip),
+        "selected_images": selected_images,
+        "slides_zip": rel(slides_zip) if slides_zip else None,
         "postiz_note": "Review these files, then schedule as a Postiz draft only. Do not pass --live unless explicitly approved.",
     }
     manifest_path = deck_dir / "render-manifest.json"
@@ -1053,7 +1119,7 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "title": spec.get("title"),
         "output_dir": rel(deck_dir),
         "slides": [rel(path) for path in slide_paths],
-        "slides_zip": rel(slides_zip),
+        "slides_zip": rel(slides_zip) if slides_zip else None,
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "preview": rel(deck_dir / "preview-contact-sheet.png"),
@@ -1068,9 +1134,10 @@ def main() -> None:
     parser.add_argument("--hook-bank", help="Optional local image bank for cover/hook slides.")
     parser.add_argument("--image-bank", help="Optional local image bank for body/CTA slides.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native", help="native = basic TikTok text overlays on photos; editorial = branded template.")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="stroked", help="Native overlay treatment. `tiktok` uses narrower rounded native-style text; `stroked` is the older premium default; `stickers` uses white background strips.")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok", help="Native overlay treatment. `tiktok` uses yellow headers with white body text; `stroked` is the older all-white style; `stickers` uses white background strips.")
     parser.add_argument("--require-images", action="store_true", help="Fail if no photo-bank images are found.")
     parser.add_argument("--limit", type=int, help="Limit number of decks rendered from --in-dir.")
+    parser.add_argument("--skip-zips", action="store_true", help="Skip per-deck and batch zip files; useful when exporting slides directly to Photos.")
     parser.add_argument("--date", default=date.today().isoformat())
     args = parser.parse_args()
     c.set_tool("blob_render_carousel")
@@ -1083,7 +1150,7 @@ def main() -> None:
         out_root = REPO_ROOT / out_root
     out_root.mkdir(parents=True, exist_ok=True)
 
-    hook_bank = image_files((REPO_ROOT / args.hook_bank) if args.hook_bank and not Path(args.hook_bank).is_absolute() else Path(args.hook_bank) if args.hook_bank else None)
+    hook_bank = interleave_by_parent(image_files((REPO_ROOT / args.hook_bank) if args.hook_bank and not Path(args.hook_bank).is_absolute() else Path(args.hook_bank) if args.hook_bank else None))
     body_bank = image_files((REPO_ROOT / args.image_bank) if args.image_bank and not Path(args.image_bank).is_absolute() else Path(args.image_bank) if args.image_bank else None)
     if args.require_images and not (hook_bank or body_bank):
         c.fail(
@@ -1107,14 +1174,14 @@ def main() -> None:
     if not spec_paths:
         c.fail("No carousel JSON specs found.", code="not_found")
 
-    rendered = [render_spec(path, out_root, hook_bank, body_bank, args.style, args.native_text_mode) for path in spec_paths]
+    rendered = [render_spec(path, out_root, hook_bank, body_bank, args.style, args.native_text_mode, args.skip_zips) for path in spec_paths]
     batch_entries: list[tuple[Path, str]] = []
     for item in rendered:
         deck_name = Path(item["output_dir"]).name
         for slide in item.get("slides", []):
             slide_path = REPO_ROOT / slide
             batch_entries.append((slide_path, f"{deck_name}/{slide_path.name}"))
-    batch_slides_zip = zip_entries(out_root / "all-carousel-slides.zip", batch_entries) if batch_entries else None
+    batch_slides_zip = None if args.skip_zips else zip_entries(out_root / "all-carousel-slides.zip", batch_entries) if batch_entries else None
     batch_manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "output_root": rel(out_root),

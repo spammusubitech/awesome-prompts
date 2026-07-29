@@ -26,7 +26,8 @@ The repo's [`tools/`](../../tools/README.md) CLIs cover the primitives this skil
 | 2-3 | `gen_image.py` | The ONE paid step: generate the locked reference (text→image) and each cover (ONE-hop image-edit of that ref) |
 | 4 | `caption_composite.py` | The "text is free" step — composite captions in PIL with 8.5% side margins and 15% top/bottom text bands; never regenerate a photo to change words |
 | 5 | `safe_zones.py` | Optional extra gate: verify slides sit inside platform safe zones + read at thumbnail size |
-| 6 | `schedule_post.py` | Batch-schedule via Postiz with AI-disclosure on; **defaults to `--dry-run`, needs `--live` to post** |
+| 6A | `export_to_photos.py` | Manual-posting handoff: after approval, import the ordered deck into a type-specific iCloud Photos album and save the post caption on slide 1 |
+| 6B | `schedule_post.py` | Batch-schedule via Postiz with AI-disclosure on; **defaults to `--dry-run`, needs `--live` to post** |
 
 Keys: `GEMINI_API_KEY`, `POSTIZ_API_KEY`. Full map + flags in [`tools/README.md`](../../tools/README.md).
 
@@ -105,7 +106,7 @@ FREE forever after:
 3. Cover bank    → ~6 reusable text-free covers (each one edit-hop from the ref)
 4. Build         → compose covers + app screens + PIL captions → 7-slide decks
 5. GATE          → present rendered slides; user visually approves consistency
-6. Schedule      → map persona→channel; batch-schedule approved carousels
+6. Distribute    → export approved decks to type-specific Photos albums, or schedule
 ```
 
 ## Step 0 — Intake (ask the user only for what can't be discovered)
@@ -257,7 +258,23 @@ Before scheduling ANYTHING (principle 5):
 4. Schedule ONLY approved carousels. If a cover looks glossy/inconsistent,
    regenerate that cover (Step 3) and rebuild (Step 4, free) before scheduling.
 
-## Step 6 — Schedule
+## Step 6 — Distribute
+
+For manual TikTok posting from an iPhone, prefer the free Photos handoff:
+
+- Route each account to a content type in the gitignored
+  `workspace/photos-export.json` (for example `blob` → `blob/adhd`,
+  `beginner-running` → `running`).
+- Run `tools/export_to_photos.py --in-dir <approved-carousel>` first as a dry
+  run. After explicit visual approval, add `--live --approved`.
+- The tool creates/reuses `TikTok Queue — <type>`, imports slides in numeric
+  order, stores `caption.txt` in slide 1's Photos description, and copies the
+  caption for Universal Clipboard. A local ledger prevents accidental duplicate
+  imports.
+- This is a handoff, not a post: the user still selects music, confirms the
+  AI-content label, and publishes in TikTok.
+
+For automated posting/scheduling:
 
 - List the posting tool's channels with `tools/schedule_post.py --list-channels`,
   confirm persona→handle→id mapping with the user, write to config.
@@ -277,6 +294,7 @@ Before scheduling ANYTHING (principle 5):
 - **Covers only** — "regenerate {persona}'s covers" → Step 3.
 - **Build only** — "build the {concept} carousel for {persona}" → Step 4 + gate.
 - **Schedule only** — "schedule {persona}'s approved carousels" → Steps 5–6.
+- **Phone export** — "send this approved carousel to my phone" → Step 5, then `export_to_photos.py --live --approved`.
 - **Re-stamp** — "rename {persona} to @newhandle" → edit theme/registry,
   rebuild (free); no regeneration.
 

@@ -1,0 +1,59 @@
+{
+  "ingest_date": "2026-07-29",
+  "source": "Built-in ImageGen candidates approved by the user from workspace/review/image-library-candidates/2026-07-28-round3",
+  "approval": "User approved all 24 round-three candidates before ingest.",
+  "dimensions": {
+    "width": 941,
+    "height": 1672,
+    "aspect_ratio": "9:16"
+  },
+  "counts": {
+    "adhd_hook_face_visible": 5,
+    "adhd_body_faceless": 7,
+    "running_hook_face_visible": 4,
+    "running_body_faceless": 8,
+    "total": 24
+  },
+  "adhd": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/01-kitchen-paper-sorting-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/02-waiting-room-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/03-laundry-nook-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/04-car-wash-waiting-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/05-museum-bench-person.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/06-half-packed-weekend-bag.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/07-half-organized-bookshelf.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/08-competing-desk-tasks.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/09-utility-drawer-mid-sort.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/10-pantry-mid-restock.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/11-dishes-halfway-done.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/12-abandoned-jigsaw-task.png"
+    ]
+  },
+  "running": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/01-uphill-mid-stride-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/02-lakeside-mid-stride-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/03-rainy-greenway-running-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/04-companion-action-closeup-person.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/05-track-stride-lower-body.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/06-mid-stride-runner-shadow.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/07-empty-greenway-underpass.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/08-predawn-track-curve.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/09-crosswalk-stride-lower-body.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/10-empty-park-stairs-route.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/11-light-snow-country-road.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/12-night-park-path.png"
+    ]
+  },
+  "notes": [
+    "Face-visible images are for hook/title slides only.",
+    "Faceless images are for body/background slides.",
+    "Every round-three running image with a visible body shows active running rather than a stationary pose.",
+    "No review-round-four images are included in this ingest."
+  ]
+}

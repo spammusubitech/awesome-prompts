@@ -58,6 +58,7 @@ Legend: **offline** = no network/keys, runs anywhere · **net** = calls an API �
 | Tool | Type | One-liner | Key flags |
 |---|---|---|---|
 | [`safe_zones.py`](safe_zones.py) | offline | Audit a creative vs 15% text bands, side safe zones, crop-survival, thumbnail readability. | `--image --text-boxes --target-ratio` |
+| [`export_to_photos.py`](export_to_photos.py) | macOS | Import an approved carousel into a type-specific Photos album; saves `caption.txt` as slide 1's Photos caption and preserves mobile picker order. **Defaults to `--dry-run`.** | `--in-dir --type --live --approved` |
 | [`schedule_post.py`](schedule_post.py) | net·key | Schedule a carousel/video via Postiz, AI-disclosure on. **Defaults to `--dry-run`.** | `--list-channels --channel-id --when --live` |
 
 ## Env keys (only for `key` tools)
@@ -97,6 +98,10 @@ python3 tools/blob_manual_pack.py \
 #   --hook-bank workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible
 #   --image-bank workspace/accounts/blob/production/photo-banks/exercise/body/faceless
 
+# 4c) After visual approval, hand a whole carousel to iCloud Photos
+python3 tools/export_to_photos.py --in-dir path/to/approved/carousel  # dry-run
+python3 tools/export_to_photos.py --in-dir path/to/approved/carousel --live --approved
+
 # 5) Assemble a hook+demo video (Remotion) — first run auto-installs node deps
 python3 tools/render_video.py --demo demo.mp4 --hook-text "your closet before vs after" \
     --hook-media cover.png --brand myapp --out final.mp4   # --dry-run to preview props first
@@ -104,6 +109,16 @@ python3 tools/render_video.py --demo demo.mp4 --hook-text "your closet before vs
 
 > `render_video.py` needs **Node.js 18+** (it wraps the Remotion project in `tools/remotion/`).
 > The first render runs `npm install` there once (Remotion + a headless Chromium).
+
+### Photos album routing
+
+`export_to_photos.py` reads `workspace/photos-export.json` when present. Keep
+business-specific account→type mappings there (the workspace is gitignored),
+using [`photos_export_config.example.json`](photos_export_config.example.json)
+as the generic template. An explicit `--type` or `--album` overrides the
+mapping. A live import creates `.photos-export.json` beside the carousel to
+prevent accidental duplicate imports; use `--allow-duplicate` only when a
+second Photos copy is intentional.
 
 ## Adding a tool
 Copy the pattern: `import _common as c`, `c.set_tool("name")`, parse args, do one

@@ -1,0 +1,58 @@
+{
+  "ingest_date": "2026-07-28",
+  "source": "Built-in ImageGen candidates approved by the user from workspace/review/image-library-candidates/2026-07-28",
+  "approval": "User approved all 24 candidates before ingest.",
+  "dimensions": {
+    "width": 941,
+    "height": 1672,
+    "aspect_ratio": "9:16"
+  },
+  "counts": {
+    "adhd_hook_face_visible": 5,
+    "adhd_body_faceless": 7,
+    "running_hook_face_visible": 4,
+    "running_body_faceless": 8,
+    "total": 24
+  },
+  "adhd": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/laundromat-waiting-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/grocery-parking-car-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/kitchen-lunch-reset-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/library-window-focus-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/sofa-laundry-reset-candid-01.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/open-fridge-morning-launch-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/one-clear-square-desk-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/entryway-errand-drop-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/rushed-bathroom-reset-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/unfinished-laundry-sort-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/library-study-restart-01.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/unfinished-kitchen-task-01.png"
+    ]
+  },
+  "running": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/apartment-stoop-pre-run-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/foggy-neighborhood-post-run-selfie-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/predawn-kitchen-pre-run-candid-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/park-fountain-recovery-candid-01.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/apartment-stoop-run-kit-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/foggy-neighborhood-loop-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/park-fountain-gear-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/muddy-trail-hatchback-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/cafe-short-run-recovery-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/rainy-bus-stop-recovery-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/cold-weather-entry-kit-01.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/hot-track-shade-kit-01.png"
+    ]
+  },
+  "notes": [
+    "Face-visible images are for hook/title slides only.",
+    "Faceless images are for body/background slides.",
+    "No review-round-two images are included in this ingest."
+  ]
+}

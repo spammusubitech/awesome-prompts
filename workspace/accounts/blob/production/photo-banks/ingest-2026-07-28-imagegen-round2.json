@@ -1,0 +1,58 @@
+{
+  "ingest_date": "2026-07-28",
+  "source": "Built-in ImageGen candidates approved by the user from workspace/review/image-library-candidates/2026-07-28-round2",
+  "approval": "User approved all 24 round-two candidates before ingest.",
+  "dimensions": {
+    "width": 941,
+    "height": 1672,
+    "aspect_ratio": "9:16"
+  },
+  "counts": {
+    "adhd_hook_face_visible": 5,
+    "adhd_body_faceless": 7,
+    "running_hook_face_visible": 4,
+    "running_body_faceless": 8,
+    "total": 24
+  },
+  "adhd": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/01-commuter-train-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/02-closet-decision-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/03-post-work-kitchen-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/04-bookstore-focus-person.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/hooks/face-visible/05-rainy-lobby-person.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/06-closet-outfit-pile.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/07-commuter-seat-reset.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/08-stair-landing-doom-pile.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/09-half-started-hobby-table.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/10-after-work-kitchen-drop-zone.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/11-bathroom-reset-supplies.png",
+      "workspace/accounts/blob/production/photo-banks/focus-routine/body/faceless/12-interrupted-grocery-unpacking.png"
+    ]
+  },
+  "running": {
+    "hooks/face-visible": [
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/01-elevator-pre-run-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/02-cold-park-post-run-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/03-beach-boardwalk-post-run-person.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/hooks/face-visible/04-home-calf-stretch-person.png"
+    ],
+    "body/faceless": [
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/05-blue-hour-pedestrian-bridge.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/06-gravel-trail-fork.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/07-post-run-drying-rack.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/08-plain-locker-cubby-gear.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/09-rainy-car-footwell-gear.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/10-neighborhood-hill-route.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/11-hotel-travel-run-kit.png",
+      "workspace/accounts/blob/production/photo-banks/exercise/body/faceless/12-autumn-picnic-table-gear.png"
+    ]
+  },
+  "notes": [
+    "Face-visible images are for hook/title slides only.",
+    "Faceless images are for body/background slides.",
+    "No review-round-three images are included in this ingest."
+  ]
+}

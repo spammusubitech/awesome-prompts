@@ -31,10 +31,12 @@ DEFAULT_CAROUSELS_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
 DEFAULT_READY_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "ready"
 DEFAULT_HOOK_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "hooks" / "face-visible"
 DEFAULT_IMAGE_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "adhd-scenery"
+EXERCISE_HOOK_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "exercise" / "hooks"
+EXERCISE_IMAGE_BANK = DEFAULT_ACCOUNT_ROOT / "production" / "photo-banks" / "exercise" / "body" / "faceless"
 CODEX_PYTHON = Path.home() / ".cache" / "codex-runtimes" / "codex-primary-runtime" / "dependencies" / "python" / "bin" / "python3"
 
 DECK_HEADING = re.compile(r"^##\s+(?:Carousel|Deck)\s*:\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
-SLIDE_HEADING = re.compile(r"^###\s+Slide\s+(\d+)\s*(?:[-\u2013\u2014]\s*(.+?))?\s*$", re.MULTILINE | re.IGNORECASE)
+SLIDE_HEADING = re.compile(r"^###[ \t]+Slide[ \t]+(\d+)[ \t]*(?:[-\u2013\u2014][ \t]*(.+?))?[ \t]*$", re.MULTILINE | re.IGNORECASE)
 CAPTION_HEADING = re.compile(r"^###\s+Caption\s*$", re.MULTILINE | re.IGNORECASE)
 FIELD_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?([A-Za-z][A-Za-z0-9 _/-]*?)(?:\*\*)?\s*:\s*(.*)$")
 KNOWN_FIELD_KEYS = {
@@ -51,11 +53,15 @@ KNOWN_FIELD_KEYS = {
     "avoid_regions",
     "face_box",
     "face_boxes",
+    "founder_angle",
     "headline",
     "hook",
     "hook_image_offset",
     "image",
+    "image_path",
+    "image_rule",
     "notes",
+    "noodle_plug",
     "platforms",
     "reference",
     "reference_trend_or_source",
@@ -71,6 +77,7 @@ KNOWN_FIELD_KEYS = {
     "title",
     "visual",
     "visual_direction",
+    "waddle_plug",
 }
 SLIDE_PLACEMENT_KEYS = (
     "avoid_boxes",
@@ -96,6 +103,16 @@ def resolve_repo_path(value: str | None, default: Path | None = None) -> Path | 
         return default
     path = Path(value)
     return path if path.is_absolute() else REPO_ROOT / path
+
+
+def campaign_default_banks(campaign_slug: str, hook_bank: str, image_bank: str) -> tuple[str, str]:
+    if not re.search(r"\b(run|runner|running|exercise|workout|fitness)\b", campaign_slug):
+        return hook_bank, image_bank
+    if hook_bank == rel(DEFAULT_HOOK_BANK):
+        hook_bank = rel(EXERCISE_HOOK_BANK)
+    if image_bank == rel(DEFAULT_IMAGE_BANK):
+        image_bank = rel(EXERCISE_IMAGE_BANK)
+    return hook_bank, image_bank
 
 
 def slugify(value: str) -> str:
@@ -217,35 +234,39 @@ def parse_decks(markdown: str, copy_file: Path, campaign: str) -> list[dict]:
 
             if role == "cover":
                 text = first_value(fields, ["text", "cover_text", "hook"], metadata.get("cover_text", title))
-                slides.append(carry_slide_placement_fields({
+                slide = carry_slide_placement_fields({
                     "slide": slide_num,
                     "role": "cover",
                     "text": text,
                     "visual_direction": visual,
                     "design_notes": design_notes,
-                }, fields))
+                }, fields)
             elif role == "cta":
                 headline = first_value(fields, ["headline", "title"], "try one tiny speed bump")
                 body = first_value(fields, ["body", "text"], metadata.get("final_cta", "Blob Screen Time adds a pause before the apps you keep opening on autopilot."))
-                slides.append(carry_slide_placement_fields({
+                slide = carry_slide_placement_fields({
                     "slide": slide_num,
                     "role": "cta",
                     "headline": headline,
                     "text": body,
                     "visual_direction": visual,
                     "design_notes": design_notes,
-                }, fields))
+                }, fields)
             else:
                 headline = first_value(fields, ["headline", "title"], fields.get("text", ""))
                 body = first_value(fields, ["body", "text"], "")
-                slides.append(carry_slide_placement_fields({
+                slide = carry_slide_placement_fields({
                     "slide": slide_num,
                     "role": "body",
                     "headline": headline,
                     "text": body,
                     "visual_direction": visual,
                     "design_notes": design_notes,
-                }, fields))
+                }, fields)
+
+            if fields.get("image_path"):
+                slide["image_path"] = fields["image_path"]
+            slides.append(slide)
 
         cover_text = metadata.get("cover_text") or slides[0].get("text") or title
         final_cta = metadata.get("final_cta") or slides[-1].get("text") or "Save this for the next time your phone starts making choices for you."
@@ -263,7 +284,11 @@ def parse_decks(markdown: str, copy_file: Path, campaign: str) -> list[dict]:
             "platforms": split_platforms(metadata.get("platforms", "")),
             "cover_text": cover_text,
             "final_cta": final_cta,
-            "blob_plug": metadata.get("blob_plug", "Mention Blob Screen Time as a practical friction tool, not as the whole point of the post."),
+            "blob_plug": metadata.get("blob_plug", ""),
+            "waddle_plug": metadata.get("waddle_plug", ""),
+            "noodle_plug": metadata.get("noodle_plug", ""),
+            "product_plug": first_value(metadata, ["noodle_plug", "waddle_plug", "blob_plug"], "Mention the product lightly as a practical support, not as the whole point of the post."),
+            "founder_angle": metadata.get("founder_angle", "None"),
             "hook_image_offset": parse_int(metadata.get("hook_image_offset"), deck_index - 1),
             "body_image_offset": parse_int(metadata.get("body_image_offset"), (deck_index - 1) * 3),
             "faceless_image_notes": [
@@ -430,7 +455,7 @@ def main() -> None:
     parser.add_argument("--date", default=date.today().isoformat(), help="Date prefix used in default output folders.")
     parser.add_argument("--spec-dir", help="Output directory for generated JSON specs.")
     parser.add_argument("--ready-dir", help="Output directory for rendered slides.")
-    parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK), help="Face-visible image bank for cover slides.")
+    parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK), help="Cover image bank for title slides.")
     parser.add_argument("--image-bank", default=rel(DEFAULT_IMAGE_BANK), help="Body/CTA image bank.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
     parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
@@ -451,12 +476,15 @@ def main() -> None:
 
     specs = parse_decks(copy_file.read_text(encoding="utf-8"), copy_file, campaign_slug)
     spec_paths = write_specs(specs, spec_dir)
+    hook_bank, image_bank = campaign_default_banks(campaign_slug, args.hook_bank, args.image_bank)
     data = {
         "copy_file": rel(copy_file),
         "campaign": campaign_slug,
         "count": len(spec_paths),
         "spec_dir": rel(spec_dir),
         "specs": [rel(path) for path in spec_paths],
+        "hook_bank": hook_bank,
+        "image_bank": image_bank,
     }
 
     if args.render:
@@ -465,8 +493,8 @@ def main() -> None:
             "tools/blob_render_carousel.py",
             "--in-dir", rel(spec_dir),
             "--out-root", rel(ready_dir),
-            "--hook-bank", args.hook_bank,
-            "--image-bank", args.image_bank,
+            "--hook-bank", hook_bank,
+            "--image-bank", image_bank,
             "--style", args.style,
             "--native-text-mode", args.native_text_mode,
         ]
