@@ -141,6 +141,7 @@ def write_review_page(
         preview = REPO_ROOT / item["preview"]
         caption = REPO_ROOT / item["caption"]
         prompts = REPO_ROOT / item["image_prompts"]
+        content_manifest = deck_dir / "content-manifest.json"
         slides_zip = REPO_ROOT / item["slides_zip"] if item.get("slides_zip") else deck_dir / "slides.zip"
         source_spec = None
         manifest_path = deck_dir / "render-manifest.json"
@@ -162,6 +163,7 @@ def write_review_page(
                 {maybe_link(review_dir, "deck folder", deck_dir)}
                 {maybe_link(review_dir, "caption", caption)}
                 {maybe_link(review_dir, "image prompts", prompts)}
+                {maybe_link(review_dir, "content manifest", content_manifest)}
                 {maybe_link(review_dir, "download slides zip", slides_zip)}
                 {maybe_link(review_dir, "source spec", source_spec) if source_spec else ""}
               </div>
@@ -292,7 +294,7 @@ def main() -> None:
     parser.add_argument("--ready-dir", help="Rendered output directory. Defaults to workspace/accounts/blob/production/ready/YYYY-MM-DD-photo-bank.")
     parser.add_argument("--review-dir", default=rel(DEFAULT_READY_ROOT / "latest"), help="Review page directory.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok", "tiktok-box"], default="tiktok")
     parser.add_argument("--allow-placeholder-images", action="store_true", help="Render layout-only fallback images if photo banks are empty.")
     parser.add_argument("--python", default=default_python(), help="Python interpreter used for child tools.")
     args = parser.parse_args()

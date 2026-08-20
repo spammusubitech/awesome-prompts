@@ -1,6 +1,8 @@
-# Optional Scheduling Dry Run
+# Postiz Dry-Run Examples
 
-Scheduling is off by default. Do not pass `--live` unless the user explicitly approves after reviewing the final assets.
+Postiz writes are off by default. A Postiz-only draft may be created before
+visual approval. TikTok upload, scheduling, and immediate publishing require an
+approved `content-manifest.json` whose media and caption hashes still match.
 
 ## List Channels
 
@@ -8,13 +10,15 @@ Scheduling is off by default. Do not pass `--live` unless the user explicitly ap
 python3 tools/schedule_post.py --list-channels
 ```
 
-## Dry Run A Carousel
+## Dry Run a Postiz Draft
 
 ```bash
 python3 tools/schedule_post.py \
   --channel-id POSTIZ_CHANNEL_ID \
-  --when 2026-07-08T08:30:00 \
-  --caption "$(cat workspace/blob-production/carousels/2026-07-05/1-5-habits-that-make-your-life-feel-harder-than-it-needs-to.md)" \
+  --platform tiktok \
+  --mode draft \
+  --content-id CONTENT_ID \
+  --caption-file path/to/rendered-carousel/caption.txt \
   --media path/to/slide_01.png \
   --media path/to/slide_02.png \
   --media path/to/slide_03.png \
@@ -24,4 +28,28 @@ python3 tools/schedule_post.py \
   --media path/to/slide_07.png
 ```
 
-`schedule_post.py` defaults to dry-run. It emits the request it would send and does not publish.
+## Dry Run an Approved Schedule
+
+```bash
+python3 tools/content_manifest.py \
+  --in-dir path/to/rendered-carousel --approve --approved-by REVIEWER
+
+python3 tools/schedule_post.py \
+  --channel-id POSTIZ_CHANNEL_ID \
+  --platform tiktok \
+  --mode schedule \
+  --when 2026-08-08T08:30:00-07:00 \
+  --content-id CONTENT_ID \
+  --caption-file path/to/rendered-carousel/caption.txt \
+  --media path/to/rendered-carousel/slide_01.png \
+  --media path/to/rendered-carousel/slide_02.png \
+  --media path/to/rendered-carousel/slide_03.png \
+  --media path/to/rendered-carousel/slide_04.png \
+  --media path/to/rendered-carousel/slide_05.png \
+  --media path/to/rendered-carousel/slide_06.png \
+  --media path/to/rendered-carousel/slide_07.png \
+  --content-manifest path/to/rendered-carousel/content-manifest.json
+```
+
+`schedule_post.py` emits the uploads and payload it would use. Add `--live`
+only when the requested mode and approval state are intentional.

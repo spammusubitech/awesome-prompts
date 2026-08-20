@@ -1,12 +1,23 @@
 # {title}
 
+For an ADHD carousel with an integrated Blob screenshot, follow
+[`../adhd-native-blob-plug-playbook.md`](../adhd-native-blob-plug-playbook.md)
+and draft from
+[`adhd-native-blob-plug-template.md`](adhd-native-blob-plug-template.md).
+
 - **Source idea**: {source_idea_file}
+- **Experiment ID**: {experiment_id}
+- **Content ID**: {content_id}
+- **Source URLs**: {source_urls}
+- **Parent content ID**: {parent_content_id}
+- **Variant axis**: {variant_axis}
 - **Target theme**: {target_theme}
 - **Reference trend/source**: {reference_trend_or_source}
 - **Format**: 7-slide mixed UGC carousel
 - **Cover text**: {cover_text}
 - **Final CTA**: {final_cta}
 - **Blob plug**: {blob_plug}
+- **Native plug formula**: For an integrated product example, use slide 4 for category advice + real app proof, slide 5 for accurate disclosure, and keep slides 6-7 product-free.
 
 ## Slides
 
@@ -27,12 +38,19 @@
 ### Slide 4 - Body
 - **Headline**:
 - **Body**:
-- **Visual direction**:
+- **Visual direction**: For a native plug, the category recommendation and screenshot share this slide.
+- **Image path**: Optional real app screenshot.
+- **Background image path**: Optional topic-matched scenery.
+- **Image treatment**: Optional `phone_mockup`.
+- **Phone rotation**: Default `-3`.
+- **Phone scale**: Default `0.76`.
+- **Phone offset Y**: Default `190` with text at the top.
+- **Text position**: `top`.
 
 ### Slide 5 - Body
 - **Headline**:
 - **Body**:
-- **Visual direction**:
+- **Visual direction**: For a native plug, accurately disclose the creator-product relationship here without another product screen.
 
 ### Slide 6 - Body
 - **Headline**:

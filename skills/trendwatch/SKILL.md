@@ -14,11 +14,16 @@ Prefer the repo's [`tools/`](../../tools/README.md) CLIs over hand-writing colle
 | Step | Tool | Use |
 |---|---|---|
 | 3 | `trending_sounds.py` | Creative Center trending sounds/hashtags by region + window |
+| 3-4 | `reddit_research.py` / `research_cycle.py` | Recurring provenance-first Reddit submission discovery plus category-level TikTok discovery; preserve partial failures rather than fabricating signal |
 | 4 | `tiktok_account.py` | Collect an account's videos + stats + comments (TikTokApi → yt-dlp fallback) |
 | 4 | `video_metadata.py` | Fallback collector for a manual URL list when scrapers are blocked |
 | 4-5 | `account_stats.py` | Account median / cadence / outliers / paid-amp + shadow signals / size bucket |
 | 4-5 | `engagement.py` ⭐ | Per-video engagement_score, save_rate, ratios, freshness, format-vs-creator-vs-paid attribution |
 | 5 | `decompose_video.py` | Keyframes + thumb-stop frame + transcript for the 7-axis decomposition |
+| 6-7 | `content_ledger.py` | Join stable content/experiment IDs to publications, append-only owned metrics, and decisions |
+| 7 | `metrics_cycle.py` | Reconcile confirmed Postiz releases and collect due owned-post checkpoints |
+| 7 | `posting_time_analysis.py` | Compare like-aged owned performance by local weekday/time, separately per platform, with sparse-cell shrinkage and confidence gates |
+| 6-7 | `next_batch_plan.py` | Build the next exact 60/25/15 queue from SCALE winners and grounded research slots |
 
 Canonical chain: `tiktok_account.py` → `account_stats.py` (get median/signals) → `engagement.py --account-median <M> --top 10` (rank ideation-eligible videos). Full map + flags in [`tools/README.md`](../../tools/README.md).
 
@@ -29,7 +34,7 @@ Canonical chain: `tiktok_account.py` → `account_stats.py` (get median/signals)
 3. **Hooks live inside formats.** Always tag a video with its format (POV / GRWM / transition / voiceover-B-roll / etc.) — the same hook fails in the wrong format.
 4. **The first 1.5 seconds is not the hook.** Thumb-stop and hook are separate mechanics. Decompose them separately.
 5. **Comments are ground truth for copy.** The top comments on a competitor's viral video reveal the audience's actual language and pain — mine them.
-6. **`experiments.md` is the compounding asset.** Always read it before ideation. Always offer to update it after the user posts.
+6. **The content ledger is the compounding source of truth.** Read its latest decisions before ideation. Generate `experiments.md` from `content_ledger.py export-experiments`; do not maintain a second, divergent set of metrics by hand.
 7. **Iterate on winners; kill losers fast.** A video that breaks ~1000 views on a cold/new account passed the algo's first gate — that's the signal to *lock the message and vary the variables* (creator look, setting, aesthetic, pace). New ideation is for cold start; variant generation is for proven winners. Most wins after the first winner come from iteration, not from new bets.
 8. **Hunt for shadow accounts AND partnered influencers — both produce the non-official product placements that drive real reach.** Well-funded competitors use two parallel mechanisms: (a) shadow alts (unofficial accounts run by the brand itself, disguised as UGC), and (b) partnered influencers (paid independent creators producing branded posts). Both routinely outperform the official account organically; both are the real benchmarks. Detect signals: app-UI watermarks visible in screen recordings, bio links to the competitor's site, identical posting cadence with the official account (shadow signature), `#ad`/`#sponsored`/`#partnership` disclosure (partnership signature), "thanks @brand" mentions, content posted within hours of an official launch, repeated official-marketing phrasings. Track both types in `competitors/{handle}.md` with `type: shadow_of_{X}` or `type: partner_of_{X}` tags. The classification matters for understanding the competitor's budget but **not for format-mining** — both buckets produce equally analyzable product-placement creative.
 9. **Recency matters — fresh trumps famous.** A sound or format that peaked 6 months ago is now algorithmically suppressed and audience-tired. Always capture `posted_date` and `age_days` for every analyzed video. Tag freshness: `rising` (<14d) / `peak` (14-30d) / `declining` (30-60d) / `evergreen-structure-only` (>60d). For **sound recommendations**: only use videos in `rising` or `peak`. For **hook/format pattern mining**: extend to 60 days. Videos >60d are useful for evergreen structural patterns (e.g. specific-pain hook framing) but never for "use this exact sound" or "copy this exact creative" advice.
@@ -54,6 +59,8 @@ Canonical chain: `tiktok_account.py` → `account_stats.py` (get median/signals)
     - **>1M followers**: **DROP** placements during collection. Celebrity reach dominates; format signal is noise. Their general content may still be a sound-trend reference but never a competitor-strategy reference.
 
     Detection signals for placement: (a) brand hashtag mention, (b) brand name in caption/title, (c) product UI visible in screen recording, (d) "thanks @brand" disclosure, (e) `#ad`/`#sponsored`/`#partnership` tag, (f) link/handle to product in bio overlay. Tag each video `product-placement-for-{competitor}` or `creator-general-content`, AND tag the source account with its follower bucket. Only count placements from <500k accounts when mining patterns. Celebrity-tier placements may be noted but never pulled into the ideation source set.
+13. **Keep exploration, but let owned winners earn most of the next batch.** Default allocation is 60% controlled variants of final `SCALE` posts, 25% adjacent external patterns, and 15% genuinely new Reddit/TikTok bets. Never silently fill a winner slot with an unsourced new idea; leave it marked `needs_winner`. Each winner variant changes exactly one axis and carries `parent_content_id`.
+14. **Learn timing from owned, like-aged posts—never from generic best-time folklore.** Derive weekday/time in the account's local timezone, analyze each platform separately, compare the same metric checkpoint, and normalize creative-format mix before ranking windows. A joint day×time window is actionable only after repeated posts across independent creative groups. Keep a deterministic exploration share; weak, stale, or ambiguous timing evidence falls back to the configured cadence.
 
 ## Tactical playbook (universal patterns observed across runs)
 
@@ -174,6 +181,16 @@ When a small account's best post sits at the same multiplier above its own media
 - This pattern generalizes: "same vs-median ratio = same format quality, regardless of absolute view count"
 - Diagnostic question to apply on any small-account post: "what's our vs-median ratio? if it's already 1.5-2× and matches a known winner's ratio, we have a scale problem, not a creative problem"
 
+### Posting time is a local experiment, not a universal lookup table
+
+"Best time to post" advice does not transfer cleanly across accounts or
+platforms. Learn it from owned posts at the same age checkpoint, after converting
+publication timestamps into the audience/account timezone and normalizing for
+creative format. Weekday and time-of-day marginals are diagnostic; only a joint
+weekday×time cell with repeated independent creative groups should change the
+schedule. Shrink sparse cells toward neutral, keep 15–20% timing exploration,
+and fall back to the configured cadence whenever the report is stale or weak.
+
 ## Pipeline
 
 ```
@@ -183,7 +200,7 @@ When a small account's best post sits at the same multiplier above its own media
 4. Collection      → competitor video data (TikTokApi / instaloader / yt-dlp fallback)
 5. Analysis        → decompose top videos on 7 axes
 6. Ideation        → 10 adapted hooks, ranked by impact × ease
-7. Outputs         → dated trend report + ideas; offer to update experiments.md
+7. Feedback        → owned metrics + timing windows + decisions → generated experiments.md + next 60/25/15 plan
 ```
 
 ## State files (created alongside this SKILL.md)
@@ -206,11 +223,12 @@ trendwatch/
 │   └── YYYY-MM-DD.md     # dated trend report (historical snapshot)
 ├── ideas/
 │   └── YYYY-MM-DD.md     # dated ideation output (historical snapshot)
-└── experiments.md        # accumulating log: tested → metrics → learnings (history)
+└── experiments.md        # generated human view of the account's SQLite content ledger
 ```
 
 **Two-axis split between historical and living state:**
-- **Historical (dated, append-only)**: `trends/YYYY-MM-DD.md`, `ideas/YYYY-MM-DD.md`, `experiments.md`. Snapshots of what we knew/decided at a point in time. Never edited after a date passes.
+- **Historical (dated, append-only)**: `trends/YYYY-MM-DD.md`, `ideas/YYYY-MM-DD.md`, and metric snapshots in `workspace/accounts/<account>/ops/content-loop.sqlite3`.
+- **Generated projection**: `experiments.md` is regenerated from the ledger; never hand-edit metrics or verdicts in it.
 - **Living (single-file, kept current)**: `brief.md`, `production-stack.md`, `current-plan.md`. Reflect current state of truth; refreshed whenever a relevant fact changes.
 
 **`current-plan.md` is the action document.** It tells the user (and future-you in the next session) what to actually do *right now*. Contains: status + next action + this-week's posting plan with reference video URLs + decision tree (what to do based on each test result) + pre-flight checklist + update log. Updated after every posted experiment.
@@ -222,7 +240,8 @@ Check if `brief.md` exists in this skill directory.
 - **Exists** → subsequent run. Read it. Ask: _"Last brief is from {date}. Anything changed about product, target, or competitors? ('all good' / details)"_. Skip to Step 3.
 - **Missing** → first run. Go to Step 2.
 
-Also check `experiments.md` — if it exists, read it before any ideation so prior learnings are applied.
+Also inspect the content ledger's latest decisions (or its generated
+`experiments.md` projection) before any ideation so prior learnings are applied.
 
 ## Step 2 — Discovery (first run only)
 
@@ -370,7 +389,7 @@ After all competitors are analyzed, synthesize a **trend report** at `trends/YYY
 
 ## Step 6 — Ideation
 
-Read `experiments.md` first. Skip patterns the user already tested and that didn't work. Bias toward patterns adjacent to ones that did work.
+Read the ledger decisions and generated `experiments.md` first. Skip patterns the user already tested and that didn't work. Use `next_batch_plan.py` for the configured allocation, and bias adjacent slots toward patterns near owned winners.
 
 Generate 10 hook ideas adapted to the user's product. Each idea:
 
@@ -405,7 +424,7 @@ Rank by `impact × (1 / production_difficulty)`. Write to `ideas/YYYY-MM-DD.md` 
 - CTA
 - Sound type (same specific sound if still rising; same *kind* of sound if original is stale)
 
-**Vary one axis per variant (or combine two for higher-leverage tests):**
+**Vary exactly one axis per variant:**
 - **Creator look** — ethnicity, age, body type, hair, personal style. _Highest-leverage axis_ — unlocks new audience pockets.
 - **Setting** — bedroom / dorm / hotel / car / city street / outdoor / studio / café
 - **Aesthetic cluster** (vertical-dependent; for fashion: clean-girl / downtown / preppy / streetwear / cottagecore / old-money / Y2K)
@@ -420,7 +439,7 @@ Generate **5–8 variants**. Each variant:
 
 - **Parent**: Idea-{N} from {date}, hit {metric} on {account state}
 - **Locked** (verbatim from parent): hook, format, message, CTA
-- **Varied axis**: creator look → {description} ; (and/or) setting → {description}
+- **Varied axis**: creator look → {description}
 - **Production note**: same shot list as parent; only swap {creator/location/etc.}
 - **Hypothesis**: which new audience segment this variant should unlock
 ```
@@ -429,36 +448,56 @@ Write to `ideas/YYYY-MM-DD.md` under section `## Variants of Idea-{N} — YYYY-M
 
 **Also update `current-plan.md`** — the living plan must reflect the new variants as the next-action queue, with reference URLs and pre-flight checks. The dated `ideas/` file is the full catalog; `current-plan.md` is the curated action list.
 
-## Step 7 — Update experiments.md
+## Step 7 — Measure, decide, and regenerate experiments.md
 
-At end of run, prompt: _"When you've posted any of these, run trendwatch with 'log experiment' and I'll record metrics + learnings."_
+For Postiz publications, use the recurring metrics runner. It remains a no-op
+plan until `--live`; `--reconcile` changes a scheduled publication to published
+only when Postiz returns a real release URL.
 
-Log format:
+```bash
+python3 tools/metrics_cycle.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --live --reconcile
+python3 tools/posting_time_analysis.py \
+  --config workspace/accounts/<account>/ops/content-loop.json \
+  --out workspace/accounts/<account>/ops/posting-time-analysis.json
+python3 tools/content_ledger.py \
+  --db workspace/accounts/<account>/ops/content-loop.sqlite3 \
+  export-experiments --out workspace/accounts/<account>/trendwatch/experiments.md
+python3 tools/next_batch_plan.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --size 20 \
+  --out workspace/accounts/<account>/ops/next-batch.json
 ```
-## YYYY-MM-DD — {idea name}
-- Source pattern (from trend report / idea ref):
-- Hook used:
-- Format:
-- Platform: TikTok / Reels / both
-- Metrics: views {X} / completion {Y%} / saves {Z} / shares {W} / installs attributed {N}
-- Verdict: SCALE / ITERATE / KILL
-- Learning: one sentence
-```
 
-This file makes the skill smarter over time. Treat it as the most important state file.
+For a manually published post or a metric Postiz does not expose, record the
+publication/snapshot with `content_ledger.py record-publication` and
+`record-metrics`; then run `decide`. Never overwrite an earlier snapshot.
+
+The generated projection includes stable content/experiment IDs, parent and
+variant lineage, the latest like-aged metrics, verdict, reach ratio, and the
+decision rationale. Do not hand-edit those values.
+
+The SQLite ledger makes the skill smarter over time; this Markdown is its human-readable projection.
+
+The posting-time report is observational, not a causal claim. It uses the first
+eligible owned snapshot at/after the configured checkpoint, excludes ambiguous
+same-platform publication lineage, converts actual publication time to the
+account timezone, and reports weekday, time-of-day, and joint-window coverage.
+Timestamp source/confidence and inconsistent metric ages stay visible in the
+coverage report. Only fresh, high-confidence joint windows can influence `schedule_batch.py`;
+otherwise scheduling keeps the configured slots and reports the fallback.
 
 **Winner detection & auto-iteration trigger:**
 
-After logging, compare metrics against thresholds in `brief.md`:
-- Cold/new account (<5k followers, <30 posts): **1000+ views** = winner signal (default; user can override in brief)
-- Established account: **above account's median view count** = winner signal
+The ledger compares the newest snapshot against like-aged, same-account,
+same-format baselines and the thresholds in the account config. Until the
+minimum age/views and baseline coverage exist, the verdict remains `WAIT`.
+High relative reach + high save/intent rate becomes `SCALE`; low/low becomes
+`KILL`; a mixed result becomes `ITERATE`.
 
 If above threshold:
 - Tag the experiment `Verdict: SCALE` and `Winner: yes`
-- Prompt: _"This passed the algo's first gate ({views} views on {account state}). Iterate now? I'll generate 5–8 variants holding the message constant and varying creator / setting / aesthetic. (y/n)"_
-- On `yes` → run Step 6 Mode B with this experiment as parent
-
-_Why 1000 on a cold account matters:_ TikTok's algo gives every video an initial test bucket (~200–500 views). Escaping that bucket on an account with no signal history means the format-message combo resonated with strangers. That is the moment to compound — same message, different faces and settings — before the trend cools or the audience saturates.
+- Put its controlled variants into the 60% owned-winner allocation, holding the message/hook/format constant and varying one axis at a time.
+- Run Step 6 Mode B with the stable `content_id` as `parent_content_id`.
 
 ## Invocation modes
 
@@ -475,7 +514,8 @@ _Why 1000 on a cold account matters:_ TikTok's algo gives every video an initial
 | TikTokApi blocked / broken (TikTok updated their site) | Manual URL list from user → `yt-dlp --dump-json` per URL |
 | Instagram rate-limit / blocked | Manual Reel URLs → `yt-dlp` |
 | Sound data missing | Analyze visual + hook only; flag sound as "unknown" |
-| `experiments.md` empty (first ever run) | Skip historical filtering in Step 6 |
+| Content ledger has no final decisions yet | Keep the owned-winner allocation explicitly unfilled; use the research allocations without pretending a winner exists |
+| Posting-time cells are sparse, stale, or cross-platform ambiguous | Keep configured posting slots, continue deterministic timing exploration, and rerun after more comparable checkpoint snapshots |
 | User skipped soft questions in Step 2 | Smart defaults: geo = global, voice = inferred from App Store screens, KPI = installs |
 
 ---
@@ -561,20 +601,14 @@ _Last updated: YYYY-MM-DD_
 ### `experiments.md`
 
 ```markdown
-# Experiments log
+# Content experiments
 
-_Append-only. Most recent at top._
+## {experiment_id}
 
-## YYYY-MM-DD — {idea name} `Idea-{N}` (or `Idea-{N}-v{A}` if variant)
-- **Parent** (if variant): Idea-{N} from {date}, parent metrics: {views} on {account state}
-- **Variant axis** (if variant): {what was changed — e.g. "creator: Latina, 22, dorm setting"}
-- **Source pattern**: trends/YYYY-MM-DD.md → Idea N
-- **Hook** (verbatim):
-- **Format**:
-- **Platform**: TikTok / Reels
-- **Account state**: cold (<5k, <30 posts) / established / verified
-- **Metrics**: views {} / completion {%} / saves {} / shares {} / installs {}
-- **Verdict**: SCALE / ITERATE / KILL
-- **Winner**: yes / no _(auto-tagged if metrics above threshold in brief.md)_
-- **Learning** (one sentence):
+| Content | Status | Lineage | Format / hook | Latest metrics | Decision |
+|---|---|---|---|---|---|
+| {content_id} | measured | {parent → variant axis} | {format — hook} | {age, reach, saves, shares} | {SCALE/ITERATE/KILL/WAIT + rationale} |
 ```
+
+Generate this with `content_ledger.py export-experiments`; the table is not a
+second writable database.

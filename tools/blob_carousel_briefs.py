@@ -20,6 +20,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import _common as c
+import content_manifest as cm
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -286,8 +287,8 @@ def build_spec(idea: Idea, source_file: Path, out_date: str, cta_enabled: bool =
         ),
     })
 
-    return {
-        "schema_version": "1.0",
+    spec = {
+        "schema_version": "1.1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source_idea_file": str(source_file.relative_to(REPO_ROOT)),
         "idea_number": idea.number,
@@ -329,6 +330,10 @@ def build_spec(idea: Idea, source_file: Path, out_date: str, cta_enabled: bool =
             "cta_enabled": cta_enabled,
         },
     }
+    spec["source_urls"] = cm.extract_source_urls(spec)
+    spec["angle_tags"] = [theme]
+    spec["content_id"], spec["experiment_id"] = cm.content_identity(spec, "blob", idea.title)
+    return spec
 
 
 def spec_to_markdown(spec: dict) -> str:

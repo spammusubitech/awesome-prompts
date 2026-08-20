@@ -23,6 +23,14 @@
     "schema_version": {
       "type": "string"
     },
+    "content_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "experiment_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "generated_at": {
       "type": "string"
     },
@@ -40,6 +48,27 @@
     },
     "reference_trend_or_source": {
       "type": "string"
+    },
+    "source_urls": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uri"
+      },
+      "uniqueItems": true
+    },
+    "angle_tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "parent_content_id": {
+      "type": ["string", "null"]
+    },
+    "variant_axis": {
+      "type": ["string", "null"]
     },
     "format": {
       "type": "string"
@@ -95,8 +124,38 @@
           "headline": {
             "type": "string"
           },
+          "image_path": {
+            "type": "string"
+          },
+          "background_image_path": {
+            "type": "string"
+          },
+          "image_treatment": {
+            "type": "string",
+            "enum": [
+              "phone_mockup"
+            ]
+          },
+          "phone_rotation": {
+            "type": ["number", "string"]
+          },
+          "phone_scale": {
+            "type": ["number", "string"]
+          },
+          "phone_offset_y": {
+            "type": ["number", "string"]
+          },
           "text": {
             "type": "string"
+          },
+          "text_blocks": {
+            "type": "array",
+            "description": "Optional independently spaced text elements for native boxed layouts.",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "visual_direction": {
             "type": "string"

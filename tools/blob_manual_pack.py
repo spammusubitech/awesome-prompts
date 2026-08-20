@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import _common as c
+import content_manifest as cm
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -42,9 +43,11 @@ FIELD_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?([A-Za-z][A-Za-z0-9 _/-]*?)(?:\
 KNOWN_FIELD_KEYS = {
     "body",
     "body_image_offset",
+    "background_image_path",
     "blob_plug",
     "caption",
     "copy_status",
+    "content_id",
     "cover_text",
     "design_notes",
     "final_cta",
@@ -57,16 +60,23 @@ KNOWN_FIELD_KEYS = {
     "headline",
     "hook",
     "hook_image_offset",
+    "experiment_id",
     "image",
     "image_path",
     "image_rule",
+    "image_treatment",
     "notes",
     "noodle_plug",
     "platforms",
+    "parent_content_id",
+    "phone_rotation",
+    "phone_scale",
+    "phone_offset_y",
     "reference",
     "reference_trend_or_source",
     "setting",
     "source",
+    "source_urls",
     "status",
     "subject_box",
     "subject_boxes",
@@ -77,13 +87,19 @@ KNOWN_FIELD_KEYS = {
     "title",
     "visual",
     "visual_direction",
+    "variant_axis",
     "waddle_plug",
 }
 SLIDE_PLACEMENT_KEYS = (
     "avoid_boxes",
     "avoid_regions",
+    "background_image_path",
     "face_box",
     "face_boxes",
+    "image_treatment",
+    "phone_rotation",
+    "phone_scale",
+    "phone_offset_y",
     "subject_box",
     "subject_boxes",
     "text_placement",
@@ -205,7 +221,12 @@ def parse_caption(deck_body: str) -> tuple[str, str]:
     return deck_body[:match.start()].rstrip(), deck_body[match.end():].strip()
 
 
-def parse_decks(markdown: str, copy_file: Path, campaign: str) -> list[dict]:
+def parse_decks(
+    markdown: str,
+    copy_file: Path,
+    campaign: str,
+    account: str = "blob",
+) -> list[dict]:
     deck_ranges = section_ranges(DECK_HEADING, markdown)
     if not deck_ranges:
         c.fail("No `## Carousel: ...` sections found in the copy file.", code="bad_input")
@@ -272,8 +293,8 @@ def parse_decks(markdown: str, copy_file: Path, campaign: str) -> list[dict]:
         final_cta = metadata.get("final_cta") or slides[-1].get("text") or "Save this for the next time your phone starts making choices for you."
         caption = caption_block or metadata.get("caption") or f"{cover_text}\n\nSave this for later."
 
-        specs.append({
-            "schema_version": "1.0",
+        spec = {
+            "schema_version": "1.1",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "source_idea_file": rel(copy_file),
             "idea_number": deck_index,
@@ -305,7 +326,24 @@ def parse_decks(markdown: str, copy_file: Path, campaign: str) -> list[dict]:
                 "manual_copy": True,
                 "copy_status": metadata.get("status", "approved/manual"),
             },
-        })
+        }
+        manual_urls = [
+            value.strip()
+            for value in re.split(r"[\s,]+", metadata.get("source_urls", ""))
+            if value.strip().startswith(("http://", "https://"))
+        ]
+        spec["source_urls"] = list(dict.fromkeys([*manual_urls, *cm.extract_source_urls(spec)]))
+        spec["angle_tags"] = [
+            value.strip()
+            for value in re.split(r"[,/]+", metadata.get("target_theme", campaign))
+            if value.strip()
+        ]
+        spec["parent_content_id"] = metadata.get("parent_content_id") or None
+        spec["variant_axis"] = metadata.get("variant_axis") or None
+        generated_content_id, generated_experiment_id = cm.content_identity(spec, account, title)
+        spec["content_id"] = metadata.get("content_id") or generated_content_id
+        spec["experiment_id"] = metadata.get("experiment_id") or generated_experiment_id
+        specs.append(spec)
 
     return specs
 
@@ -371,6 +409,7 @@ def write_review_page(review_dir: Path, copy_file: Path, spec_dir: Path, render_
         deck_dir = REPO_ROOT / item["output_dir"]
         preview = REPO_ROOT / item["preview"]
         caption = REPO_ROOT / item["caption"]
+        content_manifest = deck_dir / "content-manifest.json"
         slides_zip = REPO_ROOT / item["slides_zip"] if item.get("slides_zip") else deck_dir / "slides.zip"
         slides = []
         for idx, slide in enumerate(item.get("slides", []), start=1):
@@ -383,6 +422,7 @@ def write_review_page(review_dir: Path, copy_file: Path, spec_dir: Path, render_
           <div class="links">
             {maybe_link(review_dir, "deck folder", deck_dir)}
             {maybe_link(review_dir, "caption", caption)}
+            {maybe_link(review_dir, "content manifest", content_manifest)}
             {maybe_link(review_dir, "download slides zip", slides_zip)}
           </div>
           <div class="slides">{' '.join(slides)}</div>
@@ -452,13 +492,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Convert approved manual Blob carousel copy into specs and optional rendered slides.")
     parser.add_argument("--copy-file", required=True, help="Approved Markdown copy file containing `## Carousel:` sections.")
     parser.add_argument("--campaign", required=True, help="Short campaign slug, e.g. adhd-doomscrolling.")
+    parser.add_argument(
+        "--account",
+        default="blob",
+        help="Account slug used for stable content IDs (default: blob).",
+    )
     parser.add_argument("--date", default=date.today().isoformat(), help="Date prefix used in default output folders.")
     parser.add_argument("--spec-dir", help="Output directory for generated JSON specs.")
     parser.add_argument("--ready-dir", help="Output directory for rendered slides.")
     parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK), help="Cover image bank for title slides.")
     parser.add_argument("--image-bank", default=rel(DEFAULT_IMAGE_BANK), help="Body/CTA image bank.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok", "tiktok-box"], default="tiktok")
     parser.add_argument("--render", action="store_true", help="Render slides after writing JSON specs.")
     parser.add_argument("--require-images", action="store_true", help="Fail render if no photo-bank images are found.")
     parser.add_argument("--python", default=default_python(), help="Python interpreter used for child tools.")
@@ -474,12 +519,20 @@ def main() -> None:
     ready_dir = resolve_repo_path(args.ready_dir, DEFAULT_READY_ROOT / f"{args.date}-{campaign_slug}")
     assert spec_dir and ready_dir
 
-    specs = parse_decks(copy_file.read_text(encoding="utf-8"), copy_file, campaign_slug)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.account):
+        c.fail("--account must be a safe account slug.", code="bad_input", exit_code=2)
+    specs = parse_decks(
+        copy_file.read_text(encoding="utf-8"),
+        copy_file,
+        campaign_slug,
+        account=args.account,
+    )
     spec_paths = write_specs(specs, spec_dir)
     hook_bank, image_bank = campaign_default_banks(campaign_slug, args.hook_bank, args.image_bank)
     data = {
         "copy_file": rel(copy_file),
         "campaign": campaign_slug,
+        "account": args.account,
         "count": len(spec_paths),
         "spec_dir": rel(spec_dir),
         "specs": [rel(path) for path in spec_paths],

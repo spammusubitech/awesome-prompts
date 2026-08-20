@@ -1,4 +1,8 @@
 # Local working state — product briefs, competitor intel, generated creatives.
+__pycache__/
+*.py[cod]
+.DS_Store
+
 workspace/*
 
 # Keep reusable account scaffolding/machinery commit-able under the new layout.
@@ -8,6 +12,8 @@ workspace/accounts/**/carousels/
 workspace/accounts/**/copy-review/
 workspace/accounts/**/ready/
 workspace/accounts/**/trendwatch/
+workspace/accounts/**/ops/
+workspace/accounts/**/videos/
 workspace/accounts/**/manual-urls/*
 !workspace/accounts/**/manual-urls/README.md
 workspace/accounts/**/photo-banks/*

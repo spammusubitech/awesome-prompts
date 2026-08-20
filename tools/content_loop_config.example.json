@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "account": "example-account",
+  "timezone": "America/Los_Angeles",
+  "publishing_policy": "draft_only",
+  "allowed_formats": [
+    "carousel"
+  ],
+  "carousel_aspect_ratio": "9:16",
+  "carousel_text_safe_top_ratio": 0.12,
+  "caption_required": true,
+  "caption_hashtag_mode": "append",
+  "caption_forbidden_phrases": [],
+  "caption_hashtags": [
+    "#yourtopic",
+    "#youraudience"
+  ],
+  "channels": {
+    "tiktok": {
+      "integration_id": "POSTIZ_INTEGRATION_ID",
+      "privacy_level": "SELF_ONLY",
+      "auto_add_music": "no"
+    },
+    "instagram": {
+      "integration_id": "POSTIZ_INTEGRATION_ID",
+      "post_type": "post"
+    }
+  },
+  "posting_slots": [
+    "08:30",
+    "11:30",
+    "21:00"
+  ],
+  "posting_time_analysis": {
+    "checkpoint_hours": 72,
+    "checkpoint_tolerance_hours": 24,
+    "time_bucket_minutes": 120,
+    "lookback_days": 90,
+    "minimum_samples_per_window": 3,
+    "minimum_distinct_weeks": 2,
+    "minimum_independent_groups": 2,
+    "automatic_minimum_samples_per_window": 8,
+    "automatic_minimum_independent_groups": 4,
+    "prior_strength": 4,
+    "cohort_prior_strength": 3,
+    "top_windows": 5
+  },
+  "timing_optimization": {
+    "enabled": true,
+    "platform": "tiktok",
+    "minimum_confidence": "high",
+    "minimum_samples": 8,
+    "minimum_independent_groups": 4,
+    "top_windows": 5,
+    "max_age_days": 30,
+    "exploration_ratio": 0.2
+  },
+  "metric_checkpoints_hours": [
+    24,
+    72,
+    168
+  ],
+  "decision_thresholds": {
+    "minimum_age_hours": 72,
+    "minimum_views": 500,
+    "scale_reach_ratio": 1.5,
+    "kill_reach_ratio": 0.7,
+    "intent_rate": 0.02
+  },
+  "weekly_mix": {
+    "owned_winner_variants": 0.6,
+    "adjacent_external_patterns": 0.25,
+    "new_reddit_tiktok_bets": 0.15
+  },
+  "research": {
+    "reddit_provider": "auto",
+    "reddit_recency": "month",
+    "reddit_queries": [
+      "replace with audience pain query"
+    ],
+    "subreddits": [],
+    "tiktok_provider": "auto",
+    "tiktok_queries": [
+      "replace with category query"
+    ]
+  },
+  "paths": {
+    "database": "workspace/accounts/example-account/ops/content-loop.sqlite3",
+    "postiz_ledger": "workspace/accounts/example-account/ops/postiz-ledger.jsonl",
+    "posting_time_analysis": "workspace/accounts/example-account/ops/posting-time-analysis.json",
+    "research_output": "workspace/accounts/example-account/ops/research",
+    "ready_root": "workspace/accounts/example-account/production/ready"
+  }
+}

@@ -17,6 +17,73 @@ A local content factory for drafting, reviewing, and rendering post-ready UGC-st
 
 Universal, composable CLIs the skills call on demand — collect, analyze, generate, distribute. Every tool is single-purpose, takes JSON/flags, and emits a uniform JSON envelope on stdout, so they chain together (e.g. `tiktok_account.py → account_stats.py → engagement.py`). The offline analytics core (engagement, account-stats) needs no keys or network. Full registry with flags and canonical chains: [`tools/README.md`](tools/README.md).
 
+## Closed-loop content automation
+
+The repo now carries one stable identity from sourced idea to rendered assets,
+Postiz delivery, owned-post metrics, learned posting windows, and the next
+batch. The control loop is:
+
+```text
+Reddit + TikTok research → creative → content manifest + visual approval
+→ Postiz draft / TikTok upload / schedule / post → owned metrics
+→ learned weekday/time windows + SCALE / ITERATE / KILL
+→ 60% winner variants + 25% adjacent + 15% new bets
+```
+
+Start by copying `tools/content_loop_config.example.json` into the account's
+gitignored `workspace/accounts/<account>/ops/` directory and replacing the
+account slug, research queries, and Postiz integration IDs. Keep
+`publishing_policy` at `draft_only` until the end-to-end canary is verified.
+
+```bash
+# Initialize the append-only content/experiment ledger.
+python3 tools/content_ledger.py \
+  --db workspace/accounts/<account>/ops/content-loop.sqlite3 init
+
+# Recurring discovery. Both commands are safe plans until --live is added.
+python3 tools/research_cycle.py \
+  --config workspace/accounts/<account>/ops/content-loop.json
+python3 tools/research_cycle.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --live
+
+# Renderers now create content-manifest.json automatically. After visual/copy review:
+python3 tools/content_manifest.py --in-dir <rendered-deck> \
+  --approve --approved-by <reviewer>
+
+# Plan a collision-free batch, then create it in Postiz.
+python3 tools/schedule_batch.py \
+  --config workspace/accounts/<account>/ops/content-loop.json
+python3 tools/schedule_batch.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --live
+
+# Daily feedback pass. --reconcile only marks a schedule published when Postiz
+# returns a real release URL; ambiguous entries remain visible for review.
+python3 tools/metrics_cycle.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --live --reconcile
+
+# Recompute platform-specific local posting windows from comparable 72h metrics.
+# Sparse evidence is reported, never promoted into a made-up "best time."
+python3 tools/posting_time_analysis.py \
+  --config workspace/accounts/<account>/ops/content-loop.json \
+  --out workspace/accounts/<account>/ops/posting-time-analysis.json
+
+# Turn final owned-post decisions into the next exact 60/25/15 production queue.
+python3 tools/next_batch_plan.py \
+  --config workspace/accounts/<account>/ops/content-loop.json --size 20 \
+  --out workspace/accounts/<account>/ops/next-batch.json
+```
+
+Postiz-only drafts can be created from rendered manifests before approval.
+TikTok inbox upload (`platform_draft`), scheduled publishing
+(`approved_schedule`), and immediate publishing (`approved_now`) require a
+human-approved manifest whose content ID, asset order/bytes, and caption hash
+still match. The research, batching, scheduling, and metrics runners default to
+non-writing dry runs; only `--live` touches Postiz or search providers.
+When timing optimization is enabled, scheduling uses only fresh windows with
+enough repeated posts and independent creative groups. It falls back to the
+configured slots for weak, stale, or cross-platform-ambiguous evidence and
+keeps a deterministic exploration share so the model can continue learning.
+
 ## Project Layout
 
 Account-specific working files live under `workspace/accounts/`:

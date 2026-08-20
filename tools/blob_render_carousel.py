@@ -3,7 +3,7 @@
 
 The transcript-inspired workflow is:
   strategy/idea file -> JSON carousel spec -> local photo bank or generated
-  editorial background -> 1080x1920 slide PNGs -> review -> optional Postiz
+  editorial background -> account-sized slide PNGs -> review -> optional Postiz
   draft scheduling.
 
 Usage:
@@ -19,12 +19,16 @@ import hashlib
 import json
 import math
 import random
+import re
 import textwrap
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import _common as c
+import caption_policy
+import content_manifest as cm
+from carousel_fonts import TIKTOK_SANS_FAMILY, tiktok_sans_font
 
 try:
     from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
@@ -42,6 +46,7 @@ DEFAULT_ACCOUNT_ROOT = REPO_ROOT / "workspace" / "accounts" / "blob"
 DEFAULT_IN_DIR = DEFAULT_ACCOUNT_ROOT / "production" / "carousels"
 DEFAULT_OUT_ROOT = DEFAULT_ACCOUNT_ROOT / "production" / "ready"
 W, H = 1080, 1920
+CANVAS_ASPECT_RATIO = "9:16"
 SAFE_X = 92
 SAFE_TOP = 210
 SAFE_BOTTOM = 170
@@ -49,6 +54,208 @@ TEXT_EDGE_BAND = 0.18
 TEXT_SAFE_TOP = int(H * TEXT_EDGE_BAND)
 TEXT_SAFE_BOTTOM = int(H * (1 - TEXT_EDGE_BAND))
 TEXT_AVOID_GAP = 44
+LINE_METRIC_SAMPLE = "AgypQj"
+TIKTOK_BOX_PRESET = "tiktok-native-white-box-v3"
+TIKTOK_BOX_SAFE_TOP_RATIO = 0.095
+TIKTOK_BOX_FONT_WEIGHT = 600
+TIKTOK_BOX_PAD_X_RATIO = 0.029
+TIKTOK_BOX_PAD_Y_RATIO = 0.016
+TIKTOK_BOX_RADIUS_RATIO = 0.0115
+TIKTOK_BOX_OVERLAP_RATIO = 0.016
+TIKTOK_BOX_EDGE_SNAP_RATIO = 0.025
+TIKTOK_BOX_BLOCK_GAP_RATIO = 0.029
+TIKTOK_BOX_MASK_SCALE = 4
+CINEFILM_50_PRESET = "tiktok-cinefilm-50-v2"
+CINEFILM_50_LEGACY_PRESET = "tiktok-cinefilm-50-v1"
+# Cubic RGB curves calibrated from six exact before/after Busy Dad Finance
+# photo pairs: original iPhone files -> TikTok Cinefilm at 50%.
+CINEFILM_50_CURVES = {
+    "R": (-0.695129832, 1.286296751, 0.393461110, 0.009615410),
+    "G": (0.121799725, 0.213439305, 0.637209616, 0.025361350),
+    "B": (0.056726316, 0.293414908, 0.563470907, 0.011852606),
+}
+# V2 retains the matched V1 tone curves, then applies a regularized quadratic
+# 3D color correction learned from the same aligned pairs. Unlike independent
+# channel curves, this can deepen amber/orange subjects while pulling excess
+# warmth out of neutral whites and grays. Rows correspond to the features
+# 1, R, G, B, R², G², B², RG, RB, GB; columns are RGB corrections.
+CINEFILM_50_V2_COLOR_CORRECTION = (
+    (0.0060869332, -0.0065978409, 0.0066904082),
+    (0.0478809645, 0.0326488855, -0.0284441565),
+    (-0.0226433078, -0.0596234258, 0.0166502357),
+    (-0.0975767186, 0.0504689178, 0.0011571408),
+    (0.0184417033, 0.0114184737, -0.0365626745),
+    (0.0060905292, -0.0307294194, 0.0298811904),
+    (0.0012394989, 0.0302491621, -0.0089349922),
+    (0.0127776793, -0.0288470090, 0.0015464392),
+    (-0.0074738979, 0.0293720786, 0.0161338329),
+    (-0.0023883709, 0.0101866369, 0.0260922655),
+)
+
+
+def normalize_photo_filter_policy(value: object) -> dict[str, object]:
+    """Validate one account's deterministic pre-overlay photo treatment."""
+    if value is None:
+        return {"name": None, "strength": 0.0, "preset": "none"}
+    if not isinstance(value, dict):
+        raise ValueError("carousel_photo_filter must be a JSON object")
+    preset = str(value.get("preset") or "none").strip()
+    if preset == "none":
+        return {"name": None, "strength": 0.0, "preset": "none"}
+    if preset not in {CINEFILM_50_PRESET, CINEFILM_50_LEGACY_PRESET}:
+        raise ValueError(f"Unsupported carousel photo-filter preset: {preset}")
+    try:
+        strength = float(value.get("strength", 0.5))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("carousel_photo_filter.strength must be numeric") from exc
+    if not math.isclose(strength, 0.5, abs_tol=1e-9):
+        raise ValueError(f"{CINEFILM_50_PRESET} is calibrated only for strength 0.5")
+    return {"name": "Cinefilm", "strength": 0.5, "preset": preset}
+
+
+def cubic_curve_lut(coefficients: tuple[float, float, float, float]) -> list[int]:
+    """Build one monotonic 8-bit channel curve from normalized cubic terms."""
+    a, b, c_value, d = coefficients
+    values: list[int] = []
+    for source in range(256):
+        x = source / 255
+        target = ((a * x + b) * x + c_value) * x + d
+        values.append(max(0, min(255, round(target * 255))))
+    return values
+
+
+CINEFILM_50_LUT = tuple(
+    value
+    for channel in ("R", "G", "B")
+    for value in cubic_curve_lut(CINEFILM_50_CURVES[channel])
+)
+
+
+def cinefilm_v2_color_point(red: float, green: float, blue: float) -> tuple[float, float, float]:
+    """Apply the cross-channel V2 correction to one normalized V1 color."""
+    features = (
+        1.0,
+        red,
+        green,
+        blue,
+        red * red,
+        green * green,
+        blue * blue,
+        red * green,
+        red * blue,
+        green * blue,
+    )
+    corrected = []
+    for channel, source in enumerate((red, green, blue)):
+        delta = sum(
+            feature * CINEFILM_50_V2_COLOR_CORRECTION[index][channel]
+            for index, feature in enumerate(features)
+        )
+        corrected.append(max(0.0, min(1.0, source + delta)))
+    return tuple(corrected)
+
+
+CINEFILM_50_V2_LUT = ImageFilter.Color3DLUT.generate(33, cinefilm_v2_color_point)
+
+
+def apply_photo_filter(img: Image.Image, policy: dict[str, object] | None) -> Image.Image:
+    """Apply the locked filter emulation before any carousel text is drawn."""
+    normalized = normalize_photo_filter_policy(policy)
+    if normalized["preset"] == "none":
+        return img.convert("RGB")
+    if normalized["preset"] in {CINEFILM_50_PRESET, CINEFILM_50_LEGACY_PRESET}:
+        filtered = img.convert("RGB").point(CINEFILM_50_LUT)
+        if normalized["preset"] == CINEFILM_50_PRESET:
+            filtered = filtered.filter(CINEFILM_50_V2_LUT)
+        return filtered
+    raise ValueError(f"Unsupported carousel photo-filter preset: {normalized['preset']}")
+
+
+def configure_canvas(aspect_ratio: str = "9:16", text_safe_top_ratio: float | None = None) -> None:
+    """Configure one process-wide canvas before rendering a single-account batch."""
+    global H, CANVAS_ASPECT_RATIO, SAFE_TOP, SAFE_BOTTOM
+    global TEXT_SAFE_TOP, TEXT_SAFE_BOTTOM, TIKTOK_BOX_SAFE_TOP_RATIO
+    heights = {"9:16": 1920, "3:4": 1440}
+    if aspect_ratio not in heights:
+        raise ValueError(f"Unsupported carousel aspect ratio: {aspect_ratio}")
+    if text_safe_top_ratio is not None and not 0.095 <= text_safe_top_ratio <= 0.30:
+        raise ValueError("text safe-top ratio must be between 0.095 and 0.30")
+    H = heights[aspect_ratio]
+    CANVAS_ASPECT_RATIO = aspect_ratio
+    SAFE_TOP = round(H * (210 / 1920))
+    SAFE_BOTTOM = round(H * (170 / 1920))
+    TEXT_SAFE_TOP = int(H * TEXT_EDGE_BAND)
+    TEXT_SAFE_BOTTOM = int(H * (1 - TEXT_EDGE_BAND))
+    TIKTOK_BOX_SAFE_TOP_RATIO = text_safe_top_ratio or 0.095
+
+
+def account_render_policy(spec_paths: list[Path]) -> dict[str, object]:
+    """Load shared render dimensions from a single account's local config."""
+    policies: list[dict[str, object]] = []
+    for spec_path in spec_paths:
+        account = caption_policy.infer_account(spec_path)
+        if not account:
+            continue
+        config_path = REPO_ROOT / "workspace" / "accounts" / account / "ops" / "content-loop.json"
+        if not config_path.is_file():
+            continue
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Cannot read render policy from {config_path}: {exc}") from exc
+        policy = {
+            "account": account,
+            "aspect_ratio": config.get("carousel_aspect_ratio", "9:16"),
+            "text_safe_top_ratio": config.get("carousel_text_safe_top_ratio"),
+            "photo_filter": normalize_photo_filter_policy(config.get("carousel_photo_filter")),
+        }
+        if policy not in policies:
+            policies.append(policy)
+    if len(policies) > 1:
+        raise ValueError("One render batch cannot mix account canvas policies")
+    return policies[0] if policies else {
+        "account": None,
+        "aspect_ratio": "9:16",
+        "text_safe_top_ratio": None,
+        "photo_filter": normalize_photo_filter_policy(None),
+    }
+
+
+def validate_account_carousel_copy(spec: dict, spec_path: Path) -> None:
+    """Reject account-specific phrases that should never reach a rendered deck."""
+    account = caption_policy.infer_account(spec_path)
+    if not account:
+        return
+    config_path = REPO_ROOT / "workspace" / "accounts" / account / "ops" / "content-loop.json"
+    if not config_path.is_file():
+        return
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Cannot read carousel copy policy from {config_path}: {exc}") from exc
+    creative_policy = config.get("creative_policy", {})
+    if creative_policy is None:
+        creative_policy = {}
+    if not isinstance(creative_policy, dict):
+        raise ValueError("creative_policy must be a JSON object")
+    forbidden = creative_policy.get("forbidden_carousel_phrases", [])
+    if not isinstance(forbidden, list) or any(
+        not isinstance(value, str) or not value.strip() for value in forbidden
+    ):
+        raise ValueError("creative_policy.forbidden_carousel_phrases must be an array of non-empty strings")
+
+    fields: list[str] = [str(spec.get("cover_text") or ""), str(spec.get("final_cta") or "")]
+    for slide in spec.get("slides", []):
+        if not isinstance(slide, dict):
+            continue
+        fields.extend([str(slide.get("headline") or ""), str(slide.get("text") or "")])
+        blocks = slide.get("text_blocks", [])
+        if isinstance(blocks, list):
+            fields.extend(str(block) for block in blocks)
+    folded_copy = "\n".join(fields).casefold()
+    for phrase in forbidden:
+        if phrase.casefold() in folded_copy:
+            raise ValueError(f"{account} carousel copy may not contain: {phrase!r}")
 
 PALETTES = [
     {"bg1": "#f3eee6", "bg2": "#d8d0c5", "ink": "#171717", "muted": "#5b5a55", "accent": "#51665a", "panel": "#fbfaf7"},
@@ -57,49 +264,20 @@ PALETTES = [
     {"bg1": "#f1eee9", "bg2": "#d7d1c8", "ink": "#141210", "muted": "#625d55", "accent": "#6c604f", "panel": "#fbfaf8"},
 ]
 
-FONT_CANDIDATES = [
-    "/System/Library/Fonts/Supplemental/Avenir Next.ttc",
-    "/System/Library/Fonts/Supplemental/Avenir.ttc",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-]
-
-NATIVE_FONT_CANDIDATES = {
-    "bold": [
-        "/Library/Fonts/SF-Pro-Text-Heavy.otf",
-        "/Library/Fonts/SF-Pro-Display-Black.otf",
-        "/Library/Fonts/SF-Pro-Display-Heavy.otf",
-        "/System/Library/Fonts/HelveticaNeue.ttc",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-    ],
-    "regular": [
-        "/System/Library/Fonts/HelveticaNeue.ttc",
-        "/Library/Fonts/SF-Pro-Text-Regular.otf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-    ],
-}
-
-
-def load_font(paths: list[str], size: int, bold: bool = False):
-    for path in paths:
-        if Path(path).exists():
-            try:
-                index = 1 if bold and path.endswith(".ttc") else 0
-                return ImageFont.truetype(path, size=size, index=index)
-            except Exception:
-                continue
-    return ImageFont.load_default(size=size)
-
 
 def font(size: int, bold: bool = False):
-    return load_font(FONT_CANDIDATES, size, bold=bold)
+    """Editorial hierarchy, standardized on TikTok Sans."""
+    return tiktok_sans_font(size, weight=700 if bold else 400)
 
 
 def native_font(size: int, bold: bool = True):
-    key = "bold" if bold else "regular"
-    return load_font(NATIVE_FONT_CANDIDATES[key], size, bold=bold)
+    """Heavy native overlay face, standardized on TikTok Sans."""
+    return tiktok_sans_font(size, weight=800 if bold else 400)
+
+
+def tiktok_box_font(size: int):
+    """Load the TikTok Sans SemiBold face used by native white-box overlays."""
+    return tiktok_sans_font(size, weight=TIKTOK_BOX_FONT_WEIGHT)
 
 
 def rel(path: Path) -> str:
@@ -144,10 +322,11 @@ def gradient_bg(palette: dict, seed: int) -> Image.Image:
     return img
 
 
-def crop_cover(path: Path) -> Image.Image:
+def crop_cover(path: Path, photo_filter: dict[str, object] | None = None) -> Image.Image:
     img = Image.open(path).convert("RGB")
     img = ImageOps.exif_transpose(img)
-    return ImageOps.fit(img, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    img = ImageOps.fit(img, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    return apply_photo_filter(img, photo_filter)
 
 
 def soften_photo(img: Image.Image, palette: dict) -> Image.Image:
@@ -201,6 +380,45 @@ def draw_faux_lifestyle(draw: ImageDraw.ImageDraw, palette: dict, slide_num: int
 def text_size(draw: ImageDraw.ImageDraw, text: str, fnt) -> tuple[int, int]:
     box = draw.textbbox((0, 0), text, font=fnt)
     return box[2] - box[0], box[3] - box[1]
+
+
+def fixed_baseline_offset(
+    draw: ImageDraw.ImageDraw,
+    fnt,
+    slot_height: int,
+    *,
+    stroke_width: int = 0,
+) -> int:
+    """Center one canonical font box so every line shares the same baseline."""
+    bbox = draw.textbbox(
+        (0, 0),
+        LINE_METRIC_SAMPLE,
+        font=fnt,
+        stroke_width=stroke_width,
+        anchor="ls",
+    )
+    ink_height = bbox[3] - bbox[1]
+    return (slot_height - ink_height) // 2 - bbox[1]
+
+
+def fixed_stroked_line_advance(
+    draw: ImageDraw.ImageDraw,
+    fnt,
+    *,
+    stroke_width: int,
+    line_height: float,
+) -> int:
+    """Return glyph-independent baseline spacing for outlined TikTok text."""
+    bbox = draw.textbbox(
+        (0, 0),
+        LINE_METRIC_SAMPLE,
+        font=fnt,
+        stroke_width=stroke_width,
+        anchor="ls",
+    )
+    ink_height = bbox[3] - bbox[1]
+    leading = max(2, round(fnt.size * 0.06))
+    return max(math.ceil(fnt.size * line_height), ink_height + leading)
 
 
 def wrap_lines(draw: ImageDraw.ImageDraw, text: str, fnt, max_width: int) -> list[str]:
@@ -483,7 +701,7 @@ def draw_native_sticker_text(
     radius = 9
     cursor = y
     for line in lines:
-        tw, th = text_size(draw, line, fnt)
+        tw = text_size(draw, line, fnt)[0]
         box_w = tw + pad_x * 2
         box_h = line_h + pad_y * 2
         x = center_x - box_w // 2
@@ -493,13 +711,361 @@ def draw_native_sticker_text(
             fill=(255, 255, 255, 246),
         )
         draw.text(
-            (center_x - tw // 2, cursor + pad_y + max(0, (line_h - th) // 2) - 2),
+            (center_x, cursor + fixed_baseline_offset(draw, fnt, box_h)),
             line,
             font=fnt,
             fill=(0, 0, 0),
+            anchor="ms",
         )
         cursor += box_h + gap
     return cursor
+
+
+def tiktok_box_text_blocks(spec: dict, slide: dict) -> list[str]:
+    """Return separately spaced TikTok text elements for one slide.
+
+    ``text_blocks`` is an optional escape hatch for references that use three or
+    more independently positioned thoughts. Without it, the headline and body
+    become two blocks, while blank lines inside either field create additional
+    blocks. Single newlines remain joined as one stepped multi-line box.
+    """
+    explicit = slide.get("text_blocks")
+    if isinstance(explicit, list):
+        blocks = [str(value).strip() for value in explicit if str(value).strip()]
+        if blocks:
+            return blocks
+
+    def paragraphs(value: object) -> list[str]:
+        return [part.strip() for part in re.split(r"\n\s*\n", str(value or "")) if part.strip()]
+
+    if slide.get("role") == "cover":
+        return paragraphs(slide.get("text", spec.get("cover_text", "")))
+
+    headline = str(slide.get("headline") or "").strip()
+    body = str(slide.get("text") or "").strip()
+    blocks = paragraphs(headline)
+    if body and body != headline:
+        blocks.extend(paragraphs(body))
+    if not blocks:
+        blocks = paragraphs(spec.get("final_cta", ""))
+    return blocks
+
+
+def wrap_tiktok_box_lines(draw: ImageDraw.ImageDraw, text: str, fnt, max_width: int) -> list[str]:
+    """Wrap a block while preserving intentional single-line breaks."""
+    lines: list[str] = []
+    for explicit_line in str(text).splitlines() or [""]:
+        words = explicit_line.split()
+        if not words:
+            continue
+        current = words[0]
+        for word in words[1:]:
+            candidate = f"{current} {word}"
+            if text_size(draw, candidate, fnt)[0] <= max_width:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines
+
+
+def snap_close_tiktok_box_widths(widths: list[int], threshold: int) -> list[int]:
+    """Give neighboring, near-equal lines one shared silhouette edge."""
+    if not widths:
+        return []
+    snapped = list(widths)
+    run_start = 0
+    for index in range(1, len(widths) + 1):
+        continues = index < len(widths) and abs(widths[index] - widths[index - 1]) <= threshold
+        if continues:
+            continue
+        shared_width = max(widths[run_start:index])
+        snapped[run_start:index] = [shared_width] * (index - run_start)
+        run_start = index
+    return snapped
+
+
+def tiktok_box_layout(
+    draw: ImageDraw.ImageDraw,
+    blocks: list[str],
+    max_box_width: int,
+    max_height: int,
+    start: int,
+    minimum: int,
+) -> dict:
+    """Fit native-looking stepped white boxes using reference-derived ratios."""
+    pad_x = max(18, round(W * TIKTOK_BOX_PAD_X_RATIO))
+    # TikTok leaves a touch more vertical breathing room than horizontal scale
+    # alone suggests. The matching overlap below preserves the baseline advance.
+    pad_y = max(11, round(W * TIKTOK_BOX_PAD_Y_RATIO))
+    radius = max(9, round(W * TIKTOK_BOX_RADIUS_RATIO))
+    overlap = max(13, round(W * TIKTOK_BOX_OVERLAP_RATIO))
+    edge_snap = max(radius * 2, round(W * TIKTOK_BOX_EDGE_SNAP_RATIO))
+    block_gap = max(22, round(W * TIKTOK_BOX_BLOCK_GAP_RATIO))
+    max_text_width = max_box_width - pad_x * 2
+
+    fitted = None
+    for size in range(start, minimum - 1, -1):
+        fnt = tiktok_box_font(size)
+        wrapped = [wrap_tiktok_box_lines(draw, block, fnt, max_text_width) for block in blocks]
+        wrapped = [lines for lines in wrapped if lines]
+        line_box_h = size + pad_y * 2
+        block_heights = [
+            len(lines) * line_box_h - max(0, len(lines) - 1) * overlap
+            for lines in wrapped
+        ]
+        total_h = sum(block_heights) + max(0, len(wrapped) - 1) * block_gap
+        widths = [
+            text_size(draw, line, fnt)[0] + pad_x * 2
+            for lines in wrapped
+            for line in lines
+        ]
+        fitted = {
+            "font": fnt,
+            "font_size": size,
+            "blocks": wrapped,
+            "pad_x": pad_x,
+            "pad_y": pad_y,
+            "radius": radius,
+            "overlap": overlap,
+            "edge_snap": edge_snap,
+            "block_gap": block_gap,
+            "line_box_h": line_box_h,
+            "width": max(widths, default=0),
+            "height": total_h,
+        }
+        if total_h <= max_height and all(width <= max_box_width for width in widths):
+            return fitted
+    return fitted or {
+        "font": tiktok_box_font(minimum),
+        "font_size": minimum,
+        "blocks": [],
+        "pad_x": pad_x,
+        "pad_y": pad_y,
+        "radius": radius,
+        "overlap": overlap,
+        "edge_snap": edge_snap,
+        "block_gap": block_gap,
+        "line_box_h": minimum + pad_y * 2,
+        "width": 0,
+        "height": 0,
+    }
+
+
+def choose_tiktok_box_y(preferred_y: int, block_w: int, block_h: int, slide: dict) -> int:
+    """Place boxed text in the reference's upper-half band while honoring avoid boxes."""
+    safe_top = round(H * TIKTOK_BOX_SAFE_TOP_RATIO)
+    safe_bottom = round(H * 0.78)
+    avoid_gap = max(TEXT_AVOID_GAP, round(W * 0.04))
+
+    def clamp(y: int) -> int:
+        if block_h >= safe_bottom - safe_top:
+            return safe_top
+        return max(safe_top, min(round(y), safe_bottom - block_h))
+
+    position = requested_text_position(slide)
+    regions = slide_avoid_regions(slide)
+    candidates: list[int] = []
+
+    def add(y: int) -> None:
+        candidate = clamp(y)
+        if candidate not in candidates:
+            candidates.append(candidate)
+
+    if position == "upper":
+        add(safe_top)
+    elif position == "lower":
+        add(safe_bottom - block_h)
+    elif position == "center":
+        add(safe_top + (safe_bottom - safe_top - block_h) // 2)
+    elif position in {"above", "below"} and regions:
+        for region in regions:
+            if position == "above":
+                add(region[1] - avoid_gap - block_h)
+            else:
+                add(region[1] + region[3] + avoid_gap)
+
+    if regions:
+        for region in sorted(regions, key=lambda item: item[1]):
+            add(region[1] - avoid_gap - block_h)
+        for region in sorted(regions, key=lambda item: item[1] + item[3]):
+            add(region[1] + region[3] + avoid_gap)
+    add(preferred_y)
+    add(safe_top)
+
+    for y in candidates:
+        candidate_rect = text_rect(W // 2, y, block_w, block_h)
+        if not any(rects_intersect(candidate_rect, region) for region in regions):
+            return y
+    return clamp(preferred_y)
+
+
+def draw_smooth_tiktok_box_background(
+    canvas: Image.Image,
+    placements: list[tuple[int, str, int, int, int]],
+    line_box_h: int,
+    radius: int,
+) -> None:
+    """Composite one antialiased mask with rounded outer and inner corners."""
+    if not placements:
+        return
+    scale = TIKTOK_BOX_MASK_SCALE
+    margin = 2
+    left = max(0, min(item[2] for item in placements) - margin)
+    top = max(0, min(item[3] for item in placements) - margin)
+    right = min(canvas.width, max(item[2] + item[4] for item in placements) + margin)
+    bottom = min(canvas.height, max(item[3] + line_box_h for item in placements) + margin)
+    mask = Image.new("L", ((right - left) * scale, (bottom - top) * scale), 0)
+    mask_draw = ImageDraw.Draw(mask)
+
+    def scaled_box(x: int, box_y: int, box_w: int) -> list[int]:
+        return [
+            (x - left) * scale,
+            (box_y - top) * scale,
+            (x + box_w - left) * scale,
+            (box_y + line_box_h - top) * scale,
+        ]
+
+    for _, _, x, line_y, box_w in placements:
+        mask_draw.rounded_rectangle(
+            scaled_box(x, line_y, box_w),
+            radius=radius * scale,
+            fill=255,
+        )
+
+    def fill_inverse_corner(
+        corner_x: int,
+        corner_y: int,
+        corner_radius: int,
+        quadrant: str,
+    ) -> None:
+        """Round a concave step by adding the area outside a quarter circle."""
+        r = corner_radius * scale
+        x = (corner_x - left) * scale
+        y = (corner_y - top) * scale
+        if quadrant == "top_left":
+            square = [x - r, y - r, x, y]
+            circle = [x - 2 * r, y - 2 * r, x, y]
+            angles = (0, 90)
+        elif quadrant == "top_right":
+            square = [x, y - r, x + r, y]
+            circle = [x, y - 2 * r, x + 2 * r, y]
+            angles = (90, 180)
+        elif quadrant == "bottom_left":
+            square = [x - r, y, x, y + r]
+            circle = [x - 2 * r, y, x, y + 2 * r]
+            angles = (270, 360)
+        else:  # bottom_right
+            square = [x, y, x + r, y + r]
+            circle = [x, y, x + 2 * r, y + 2 * r]
+            angles = (180, 270)
+        mask_draw.rectangle(square, fill=255)
+        mask_draw.pieslice(circle, start=angles[0], end=angles[1], fill=0)
+
+    # Equal-width lines become one uninterrupted pill. Width changes receive
+    # inverse-radius joins so both sides of every step are curved; a plain union
+    # of rounded rectangles would leave these concave corners at a sharp 90°.
+    for previous, current in zip(placements, placements[1:]):
+        previous_block, _, previous_x, previous_y, previous_w = previous
+        current_block, _, current_x, current_y, current_w = current
+        previous_bottom = previous_y + line_box_h
+        overlap = previous_bottom - current_y
+        if previous_block != current_block or overlap <= 0:
+            continue
+        previous_right = previous_x + previous_w
+        current_right = current_x + current_w
+        if (previous_x, previous_right) == (current_x, current_right):
+            mask_draw.rectangle(
+                [
+                    (current_x - left) * scale,
+                    (current_y - top) * scale,
+                    (current_x + current_w - left) * scale,
+                    (previous_bottom - top) * scale,
+                ],
+                fill=255,
+            )
+            continue
+
+        if current_x < previous_x:
+            inner_radius = min(radius, overlap, previous_x - current_x)
+            fill_inverse_corner(previous_x, current_y, inner_radius, "top_left")
+        elif current_x > previous_x:
+            inner_radius = min(radius, overlap, current_x - previous_x)
+            fill_inverse_corner(current_x, previous_bottom, inner_radius, "bottom_left")
+
+        if current_right > previous_right:
+            inner_radius = min(radius, overlap, current_right - previous_right)
+            fill_inverse_corner(previous_right, current_y, inner_radius, "top_right")
+        elif current_right < previous_right:
+            inner_radius = min(radius, overlap, previous_right - current_right)
+            fill_inverse_corner(current_right, previous_bottom, inner_radius, "bottom_right")
+
+    mask = mask.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+    white = (255, 255, 255, 255) if canvas.mode == "RGBA" else (255, 255, 255)
+    canvas.paste(white, (left, top), mask)
+
+
+def draw_tiktok_box_text(canvas: Image.Image, y: int, layout: dict, *, center_x: int = W // 2) -> int:
+    """Draw each text block as one connected TikTok-style stepped mask."""
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    fnt = layout["font"]
+    pad_x = layout["pad_x"]
+    radius = layout["radius"]
+    overlap = layout["overlap"]
+    edge_snap = layout.get("edge_snap", radius * 2)
+    block_gap = layout["block_gap"]
+    line_box_h = layout["line_box_h"]
+    baseline_offset = fixed_baseline_offset(draw, fnt, line_box_h)
+    cursor = y
+    placements: list[tuple[int, str, int, int, int]] = []
+
+    for block_index, lines in enumerate(layout["blocks"]):
+        box_widths = [text_size(draw, line, fnt)[0] + pad_x * 2 for line in lines]
+        box_widths = snap_close_tiktok_box_widths(box_widths, edge_snap)
+        for line_index, (line, box_w) in enumerate(zip(lines, box_widths)):
+            x = center_x - box_w // 2
+            placements.append((block_index, line, x, cursor, box_w))
+            if line_index < len(lines) - 1:
+                cursor += line_box_h - overlap
+            else:
+                cursor += line_box_h
+        if block_index < len(layout["blocks"]) - 1:
+            cursor += block_gap
+
+    draw_smooth_tiktok_box_background(canvas, placements, line_box_h, radius)
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    for _, line, _, line_y, _ in placements:
+        draw.text(
+            (center_x, line_y + baseline_offset),
+            line,
+            font=fnt,
+            fill=(0, 0, 0, 255),
+            anchor="ms",
+        )
+    return cursor
+
+
+def render_tiktok_box_slide(spec: dict, slide: dict, canvas: Image.Image) -> None:
+    blocks = tiktok_box_text_blocks(spec, slide)
+    if not blocks:
+        return
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    is_cover = slide.get("role") == "cover"
+    start = round(W * (0.073 if is_cover else 0.052))
+    minimum = round(W * (0.043 if is_cover else 0.037))
+    layout = tiktok_box_layout(
+        draw,
+        blocks,
+        max_box_width=round(W * 0.87),
+        max_height=round(W * 0.56),
+        start=start,
+        minimum=minimum,
+    )
+    preferred_top_ratio = max(0.12, TIKTOK_BOX_SAFE_TOP_RATIO)
+    y = choose_tiktok_box_y(round(H * preferred_top_ratio), layout["width"], layout["height"], slide)
+    draw_tiktok_box_text(canvas, y, layout)
 
 
 def native_stroked_layout(
@@ -584,23 +1150,33 @@ def fit_font_scaled(
     start: int,
     minimum: int,
     *,
+    stroke_width: int,
     x_scale: float,
     line_height: float = 1.04,
 ) -> tuple[object, list[str], int]:
     for size in range(start, minimum - 1, -2):
         fnt = native_font(size, bold=True)
         lines = wrap_lines_scaled(draw, text, fnt, max_width, x_scale)
-        line_h = math.ceil(size * line_height)
+        line_h = fixed_stroked_line_advance(
+            draw,
+            fnt,
+            stroke_width=stroke_width,
+            line_height=line_height,
+        )
         total_h = len(lines) * line_h
         if total_h <= max_height and all(scaled_text_width(draw, line, fnt, x_scale) <= max_width for line in lines):
             return fnt, lines, line_h
     fnt = native_font(minimum, bold=True)
-    return fnt, wrap_lines_scaled(draw, text, fnt, max_width, x_scale), math.ceil(minimum * line_height)
-
-
-def scaled_stroked_line_height(draw: ImageDraw.ImageDraw, line: str, fnt, stroke_width: int) -> int:
-    bbox = draw.textbbox((0, 0), line, font=fnt, stroke_width=stroke_width)
-    return bbox[3] - bbox[1] + 22
+    return (
+        fnt,
+        wrap_lines_scaled(draw, text, fnt, max_width, x_scale),
+        fixed_stroked_line_advance(
+            draw,
+            fnt,
+            stroke_width=stroke_width,
+            line_height=line_height,
+        ),
+    )
 
 
 def tiktok_text_layout(
@@ -622,6 +1198,7 @@ def tiktok_text_layout(
         max_height=max_height,
         start=start,
         minimum=minimum,
+        stroke_width=stroke_width,
         x_scale=x_scale,
         line_height=line_height,
     )
@@ -629,14 +1206,14 @@ def tiktok_text_layout(
         (round((text_size(draw, line, fnt)[0] + 24 + 2 * stroke_width) * x_scale) for line in lines),
         default=0,
     )
-    block_h = sum(max(line_h, scaled_stroked_line_height(draw, line, fnt, stroke_width) - 10) for line in lines)
+    block_h = len(lines) * line_h
     return fnt, lines, line_h, block_w, block_h
 
 
 def draw_scaled_stroked_line(
     base: Image.Image,
     center_x: int,
-    y: int,
+    slot_y: int,
     line: str,
     fnt,
     *,
@@ -644,24 +1221,43 @@ def draw_scaled_stroked_line(
     stroke_width: int,
     stroke_fill: tuple[int, int, int],
     x_scale: float,
-) -> int:
-    bbox = ImageDraw.Draw(base).textbbox((0, 0), line, font=fnt, stroke_width=stroke_width)
-    w = bbox[2] - bbox[0] + 24
-    h = bbox[3] - bbox[1] + 22
+    line_advance: int,
+) -> None:
+    draw = ImageDraw.Draw(base)
+    bbox = draw.textbbox(
+        (0, 0),
+        line,
+        font=fnt,
+        stroke_width=stroke_width,
+        anchor="ls",
+    )
+    pad = max(4, stroke_width + 2)
+    w = bbox[2] - bbox[0] + 2 * pad
+    h = bbox[3] - bbox[1] + 2 * pad
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ld = ImageDraw.Draw(layer)
     ld.text(
-        (12 - bbox[0], 9 - bbox[1]),
+        (pad - bbox[0], pad - bbox[1]),
         line,
         font=fnt,
         fill=fill,
         stroke_width=stroke_width,
         stroke_fill=stroke_fill,
+        anchor="ls",
     )
     if x_scale != 1:
         layer = layer.resize((round(layer.width * x_scale), layer.height), Image.Resampling.BICUBIC)
-    base.alpha_composite(layer, (center_x - layer.width // 2, y))
-    return layer.height
+    baseline_y = slot_y + fixed_baseline_offset(
+        draw,
+        fnt,
+        line_advance,
+        stroke_width=stroke_width,
+    )
+    layer_baseline = pad - bbox[1]
+    base.alpha_composite(
+        layer,
+        (center_x - layer.width // 2, baseline_y - layer_baseline),
+    )
 
 
 def draw_tiktok_text_block(
@@ -693,7 +1289,7 @@ def draw_tiktok_text_block(
     )
     cursor = y
     for line in lines:
-        height = draw_scaled_stroked_line(
+        draw_scaled_stroked_line(
             canvas,
             center_x,
             cursor,
@@ -703,8 +1299,9 @@ def draw_tiktok_text_block(
             stroke_width=stroke_width,
             stroke_fill=(0, 0, 0),
             x_scale=x_scale,
+            line_advance=line_h,
         )
-        cursor += max(line_h, height - 10)
+        cursor += line_h
     return cursor
 
 
@@ -865,9 +1462,17 @@ def draw_native_box(draw: ImageDraw.ImageDraw, y: int, headline: str, body: str 
     return y + box_h
 
 
-def native_photo_bg(image_path: Path | None, palette: dict, seed: int) -> Image.Image:
+def native_photo_bg(
+    image_path: Path | None,
+    palette: dict,
+    seed: int,
+    photo_filter: dict[str, object] | None = None,
+) -> Image.Image:
     if image_path:
-        img = crop_cover(image_path)
+        normalized_filter = normalize_photo_filter_policy(photo_filter)
+        img = crop_cover(image_path, normalized_filter)
+        if normalized_filter["preset"] != "none":
+            return img
         img = ImageEnhance.Color(img).enhance(0.9)
         img = ImageEnhance.Contrast(img).enhance(0.99)
         img = ImageEnhance.Brightness(img).enhance(0.98)
@@ -883,14 +1488,130 @@ def native_photo_bg(image_path: Path | None, palette: dict, seed: int) -> Image.
     return img
 
 
-def render_native_slide(spec: dict, slide: dict, out_path: Path, image_path: Path | None, seed: int, text_mode: str = "stroked") -> None:
+def slide_float(slide: dict, key: str, default: float, minimum: float, maximum: float) -> float:
+    try:
+        value = float(slide.get(key, default))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(maximum, value))
+
+
+def rounded_mask(size: tuple[int, int], radius: int) -> Image.Image:
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, size[0] - 1, size[1] - 1],
+        radius=radius,
+        fill=255,
+    )
+    return mask
+
+
+def render_phone_mockup_slide(
+    spec: dict,
+    slide: dict,
+    out_path: Path,
+    screenshot_path: Path,
+    background_path: Path | None,
+    seed: int,
+    text_mode: str,
+    photo_filter: dict[str, object] | None = None,
+) -> None:
+    """Place a real app screenshot in a reusable stylized phone over scenery."""
     palette = PALETTES[seed % len(PALETTES)]
-    img = native_photo_bg(image_path, palette, seed)
+    background = native_photo_bg(background_path, palette, seed, photo_filter)
+    background = ImageEnhance.Color(background).enhance(0.82)
+    background = ImageEnhance.Contrast(background).enhance(0.94)
+    background = background.filter(ImageFilter.GaussianBlur(1.6)).convert("RGBA")
+    background.alpha_composite(Image.new("RGBA", (W, H), (12, 26, 21, 42)))
+
+    screenshot = Image.open(screenshot_path)
+    screenshot = ImageOps.exif_transpose(screenshot).convert("RGBA")
+    scale = slide_float(slide, "phone_scale", 1.0, 0.72, 1.08)
+    max_phone_w = round(640 * scale)
+    max_phone_h = round(1360 * scale)
+    frame_x = round(15 * scale)
+    frame_y = round(18 * scale)
+    frame_bottom = round(20 * scale)
+    screen_w = max_phone_w - frame_x * 2
+    screen_h = round(screen_w * screenshot.height / screenshot.width)
+    max_screen_h = max_phone_h - frame_y - frame_bottom
+    if screen_h > max_screen_h:
+        screen_h = max_screen_h
+        screen_w = round(screen_h * screenshot.width / screenshot.height)
+
+    phone_w = screen_w + frame_x * 2
+    phone_h = screen_h + frame_y + frame_bottom
+    phone = Image.new("RGBA", (phone_w, phone_h), (0, 0, 0, 0))
+    phone_draw = ImageDraw.Draw(phone, "RGBA")
+    outer_radius = max(42, round(68 * scale))
+    phone_draw.rounded_rectangle(
+        [0, 0, phone_w - 1, phone_h - 1],
+        radius=outer_radius,
+        fill=(20, 29, 25, 255),
+        outline=(239, 235, 220, 220),
+        width=max(2, round(3 * scale)),
+    )
+
+    screenshot = screenshot.resize((screen_w, screen_h), Image.Resampling.LANCZOS)
+    screen_radius = max(32, round(50 * scale))
+    phone.alpha_composite(
+        Image.composite(
+            screenshot,
+            Image.new("RGBA", screenshot.size, (0, 0, 0, 0)),
+            rounded_mask(screenshot.size, screen_radius),
+        ),
+        (frame_x, frame_y),
+    )
+    phone_draw.rounded_rectangle(
+        [frame_x, frame_y, frame_x + screen_w - 1, frame_y + screen_h - 1],
+        radius=screen_radius,
+        outline=(255, 255, 255, 92),
+        width=max(1, round(2 * scale)),
+    )
+
+    rotation = slide_float(slide, "phone_rotation", -3.0, -10.0, 10.0)
+    phone = phone.rotate(rotation, resample=Image.Resampling.BICUBIC, expand=True)
+    x = (W - phone.width) // 2
+    offset_y = round(slide_float(slide, "phone_offset_y", 0.0, -360.0, 360.0))
+    y = (H - phone.height) // 2 + offset_y
+
+    shadow_alpha = ImageOps.expand(phone.getchannel("A"), border=52, fill=0)
+    shadow_alpha = shadow_alpha.filter(ImageFilter.GaussianBlur(30))
+    shadow_alpha = shadow_alpha.point(lambda value: round(value * 0.68))
+    shadow = Image.new("RGBA", shadow_alpha.size, (0, 0, 0, 0))
+    shadow.putalpha(shadow_alpha)
+    background.alpha_composite(shadow, (x - 34, y - 25))
+    background.alpha_composite(phone, (x, y))
+
+    if slide.get("headline") or slide.get("text") or slide.get("text_blocks"):
+        if text_mode == "tiktok-box":
+            render_tiktok_box_slide(spec, slide, background)
+        else:
+            render_tiktok_slide(spec, slide, background, background_path)
+    background.convert("RGB").save(out_path, "PNG", optimize=True)
+
+
+def render_native_slide(
+    spec: dict,
+    slide: dict,
+    out_path: Path,
+    image_path: Path | None,
+    seed: int,
+    text_mode: str = "stroked",
+    photo_filter: dict[str, object] | None = None,
+) -> None:
+    palette = PALETTES[seed % len(PALETTES)]
+    img = native_photo_bg(image_path, palette, seed, photo_filter)
     canvas = img.convert("RGBA")
     draw = ImageDraw.Draw(canvas, "RGBA")
 
     if text_mode == "tiktok":
         render_tiktok_slide(spec, slide, canvas, image_path)
+        canvas.convert("RGB").save(out_path, "PNG", optimize=True)
+        return
+
+    if text_mode == "tiktok-box":
+        render_tiktok_box_slide(spec, slide, canvas)
         canvas.convert("RGB").save(out_path, "PNG", optimize=True)
         return
 
@@ -926,10 +1647,17 @@ def render_native_slide(spec: dict, slide: dict, out_path: Path, image_path: Pat
     canvas.convert("RGB").save(out_path, "PNG", optimize=True)
 
 
-def render_editorial_slide(spec: dict, slide: dict, out_path: Path, image_path: Path | None, seed: int) -> None:
+def render_editorial_slide(
+    spec: dict,
+    slide: dict,
+    out_path: Path,
+    image_path: Path | None,
+    seed: int,
+    photo_filter: dict[str, object] | None = None,
+) -> None:
     palette = PALETTES[seed % len(PALETTES)]
     if image_path:
-        img = soften_photo(crop_cover(image_path), palette)
+        img = soften_photo(crop_cover(image_path, photo_filter), palette)
     else:
         img = gradient_bg(palette, seed)
         draw_faux_lifestyle(ImageDraw.Draw(img), palette, slide["slide"])
@@ -980,11 +1708,20 @@ def render_editorial_slide(spec: dict, slide: dict, out_path: Path, image_path: 
     canvas.convert("RGB").save(out_path, "PNG", optimize=True)
 
 
-def render_slide(spec: dict, slide: dict, out_path: Path, image_path: Path | None, seed: int, style: str, native_text_mode: str) -> None:
+def render_slide(
+    spec: dict,
+    slide: dict,
+    out_path: Path,
+    image_path: Path | None,
+    seed: int,
+    style: str,
+    native_text_mode: str,
+    photo_filter: dict[str, object] | None = None,
+) -> None:
     if style == "native":
-        render_native_slide(spec, slide, out_path, image_path, seed, native_text_mode)
+        render_native_slide(spec, slide, out_path, image_path, seed, native_text_mode, photo_filter)
     else:
-        render_editorial_slide(spec, slide, out_path, image_path, seed)
+        render_editorial_slide(spec, slide, out_path, image_path, seed, photo_filter)
 
 
 def image_files(path: Path | None) -> list[Path]:
@@ -992,6 +1729,90 @@ def image_files(path: Path | None) -> list[Path]:
         return []
     exts = {".jpg", ".jpeg", ".png", ".webp"}
     return sorted(p for p in path.rglob("*") if p.suffix.lower() in exts)
+
+
+def photo_words(value: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z0-9]+", value.lower()) if len(word) > 2}
+
+
+def spec_photo_words(spec: dict) -> set[str]:
+    values = [
+        spec.get("title", ""),
+        spec.get("target_theme", ""),
+        spec.get("photo_theme", ""),
+        spec.get("photo_scene", ""),
+    ]
+    values.extend(slide.get("visual_direction", "") for slide in spec.get("slides", []))
+    return photo_words(" ".join(str(value) for value in values))
+
+
+def photo_set_affinity(spec_words: set[str], set_path: Path) -> int:
+    """Soft theme affinity; direct folder-name matches outweigh mood families."""
+    set_words = photo_words(" ".join(set_path.parts))
+    score = len(spec_words & set_words) * 8
+    travel_signals = {"travel", "income", "freedom", "retirement", "wealth", "vacation", "trip", "scenery"}
+    travel_sets = {"travel", "scenery", "city", "beach", "airport", "hotel", "vacation", "attractions"}
+    ordinary_signals = {"ordinary", "budget", "saving", "debt", "family", "parent", "kid", "habit", "spending", "grocery", "shopping", "routine"}
+    ordinary_sets = {"ordinary", "park", "library", "grocery", "store", "home", "errands", "daily", "neighborhood"}
+    if spec_words & travel_signals and set_words & travel_sets:
+        score += 5
+    if spec_words & ordinary_signals and set_words & ordinary_sets:
+        score += 5
+    return score
+
+
+def cohesive_image_pool(spec: dict, paths: list[Path], required: int, seed: int) -> tuple[list[Path], str | None]:
+    """Put one theme/location set first, then retain other images as soft fallback."""
+    if not paths:
+        return [], None
+    buckets: dict[Path, list[Path]] = {}
+    for path in paths:
+        buckets.setdefault(path.parent, []).append(path)
+
+    # A production spec may bind a carousel to one reviewed scene set. Honor
+    # that exact leaf folder before applying soft thematic affinity; date-like
+    # folder names otherwise collapse to the same generic words and can tie.
+    requested_scene = str(spec.get("photo_scene") or "").strip()
+    if requested_scene:
+        exact = [
+            (parent, sorted(items))
+            for parent, items in buckets.items()
+            if parent.name == requested_scene
+        ]
+        if exact:
+            exact.sort(key=lambda item: str(item[0]))
+            parent, selected = exact[0]
+            fallback = [path for path in paths if path.parent != parent]
+            return selected + fallback, parent.name
+    if len(buckets) == 1:
+        parent, selected = next(iter(buckets.items()))
+        return sorted(selected), parent.name
+
+    words = spec_photo_words(spec)
+    scored = [
+        (photo_set_affinity(words, parent), len(items), str(parent), parent, sorted(items))
+        for parent, items in buckets.items()
+    ]
+    best_score = max(item[0] for item in scored)
+    candidates = [item for item in scored if item[0] == best_score]
+    if best_score == 0:
+        full_sets = [item for item in candidates if item[1] >= required]
+        if full_sets:
+            candidates = full_sets
+    candidates.sort(key=lambda item: item[2])
+    chosen = candidates[seed % len(candidates)]
+    _, _, _, parent, selected = chosen
+    rotation = seed % len(selected)
+    selected = selected[rotation:] + selected[:rotation]
+    fallback = [path for path in paths if path.parent != parent]
+    return selected + fallback, parent.name
+
+
+def hooks_for_scene(hook_bank: list[Path], scene_set: str | None) -> list[Path]:
+    if not scene_set:
+        return hook_bank
+    matched = [path for path in hook_bank if path.parent.name == scene_set]
+    return matched or hook_bank
 
 
 def interleave_by_parent(paths: list[Path]) -> list[Path]:
@@ -1041,8 +1862,25 @@ def explicit_slide_image(slide: dict) -> Path | None:
     return path
 
 
+def explicit_slide_background(slide: dict) -> Path | None:
+    value = slide.get("background_image_path")
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    if not path.is_file():
+        c.fail(
+            f"Slide {slide.get('slide')} background image not found: {value}",
+            code="not_found",
+            background_image_path=str(value),
+        )
+    return path
+
+
 def contact_sheet(slide_paths: list[Path], out_path: Path) -> None:
-    thumb_w, thumb_h = 216, 384
+    thumb_w = 216
+    thumb_h = round(thumb_w * H / W)
     sheet = Image.new("RGB", (thumb_w * len(slide_paths), thumb_h), "#f5f3ef")
     for idx, path in enumerate(slide_paths):
         img = Image.open(path).convert("RGB")
@@ -1064,36 +1902,94 @@ def write_image_prompt_sheet(spec: dict, deck_dir: Path) -> Path:
         lines.extend([
             f"## Slide {slide['slide']}",
             f"- **Search phrase**: {base}",
-            f"- **Generation prompt**: vertical 9:16 faceless motivational lifestyle photo, {base}, no visible face as the subject, no text in the image, no logo, clean Pinterest aesthetic, muted neutral palette, realistic iPhone/photo look, not glossy stock photography.",
+            f"- **Generation prompt**: vertical {CANVAS_ASPECT_RATIO} faceless motivational lifestyle photo, {base}, no visible face as the subject, no text in the image, no logo, clean Pinterest aesthetic, muted neutral palette, realistic iPhone/photo look, not glossy stock photography.",
             "",
         ])
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
 
-def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_bank: list[Path], style: str, native_text_mode: str, skip_zips: bool) -> dict:
+def render_spec(
+    spec_path: Path,
+    out_root: Path,
+    hook_bank: list[Path],
+    body_bank: list[Path],
+    style: str,
+    native_text_mode: str,
+    skip_zips: bool,
+    cohesive_photo_sets: bool = False,
+    photo_filter: dict[str, object] | None = None,
+) -> dict:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    try:
+        validate_account_carousel_copy(spec, spec_path)
+    except ValueError as exc:
+        c.fail(str(exc), code="bad_config")
     deck_dir = out_root / spec_path.stem
     deck_dir.mkdir(parents=True, exist_ok=True)
     slide_paths = []
     selected_images = []
     seed = stable_seed(spec.get("title", spec_path.stem))
+    scene_set = None
+    if cohesive_photo_sets:
+        required_body_images = sum(1 for slide in spec.get("slides", []) if slide.get("role") != "cover")
+        body_bank, scene_set = cohesive_image_pool(spec, body_bank, required_body_images, seed)
+        hook_bank = hooks_for_scene(hook_bank, scene_set)
     # Hook offsets are assigned by manual pack order so covers rotate predictably across a batch.
     hook_offset = int(spec.get("hook_image_offset", 0)) % max(len(hook_bank), 1)
-    body_offset = (seed + int(spec.get("body_image_offset", 0))) % max(len(body_bank), 1)
+    body_offset = 0 if cohesive_photo_sets else (seed + int(spec.get("body_image_offset", 0))) % max(len(body_bank), 1)
     for slide in spec["slides"]:
         out_path = deck_dir / f"slide_{slide['slide']:02d}.png"
         image_path = explicit_slide_image(slide) or choose_image(slide, hook_bank, body_bank, hook_offset, body_offset)
-        render_slide(spec, slide, out_path, image_path, seed + slide["slide"], style, native_text_mode)
+        treatment = str(slide.get("image_treatment") or "").strip().lower()
+        background_path = explicit_slide_background(slide)
+        if treatment == "phone_mockup":
+            if not image_path:
+                c.fail(
+                    f"Slide {slide.get('slide')} phone mockup needs an image_path screenshot.",
+                    code="bad_input",
+                )
+            if background_path is None:
+                background_path = choose_image(slide, hook_bank, body_bank, hook_offset, body_offset)
+            render_phone_mockup_slide(
+                spec,
+                slide,
+                out_path,
+                image_path,
+                background_path,
+                seed + slide["slide"],
+                native_text_mode,
+                photo_filter,
+            )
+        else:
+            render_slide(
+                spec,
+                slide,
+                out_path,
+                image_path,
+                seed + slide["slide"],
+                style,
+                native_text_mode,
+                photo_filter,
+            )
         slide_paths.append(out_path)
         selected_images.append({
             "slide": slide["slide"],
             "role": slide.get("role"),
             "image": rel(image_path) if image_path else None,
+            "background_image": rel(background_path) if background_path else None,
+            "image_treatment": treatment or None,
         })
 
     caption_path = deck_dir / "caption.txt"
-    caption_path.write_text(spec.get("caption", ""), encoding="utf-8")
+    try:
+        caption_policy.write_account_caption(
+            spec.get("caption", ""),
+            caption_path,
+            repo_root=REPO_ROOT,
+        )
+    except caption_policy.CaptionPolicyError as exc:
+        c.fail(str(exc), code="bad_config")
     prompt_path = write_image_prompt_sheet(spec, deck_dir)
     slides_zip = None if skip_zips else zip_entries(
         deck_dir / "slides.zip",
@@ -1105,6 +2001,15 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "title": spec.get("title"),
         "style": style,
         "native_text_mode": native_text_mode if style == "native" else None,
+        "text_preset": TIKTOK_BOX_PRESET if style == "native" and native_text_mode == "tiktok-box" else None,
+        "font_family": TIKTOK_SANS_FAMILY,
+        "canvas_width": W,
+        "canvas_height": H,
+        "aspect_ratio": CANVAS_ASPECT_RATIO,
+        "text_safe_top_ratio": TIKTOK_BOX_SAFE_TOP_RATIO if style == "native" and native_text_mode == "tiktok-box" else None,
+        "cohesive_photo_sets": cohesive_photo_sets,
+        "photo_scene_set": scene_set,
+        "photo_filter": normalize_photo_filter_policy(photo_filter),
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "slides": [rel(path) for path in slide_paths],
@@ -1114,6 +2019,8 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
     }
     manifest_path = deck_dir / "render-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    content_manifest_path = deck_dir / cm.DEFAULT_NAME
+    cm.write_manifest(content_manifest_path, cm.build_manifest(deck_dir))
     contact_sheet(slide_paths, deck_dir / "preview-contact-sheet.png")
     return {
         "title": spec.get("title"),
@@ -1123,21 +2030,31 @@ def render_spec(spec_path: Path, out_root: Path, hook_bank: list[Path], body_ban
         "caption": rel(caption_path),
         "image_prompts": rel(prompt_path),
         "preview": rel(deck_dir / "preview-contact-sheet.png"),
+        "content_manifest": rel(content_manifest_path),
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render Blob carousel specs to 1080x1920 PNGs.")
+    parser = argparse.ArgumentParser(description="Render carousel specs to account-sized TikTok PNGs.")
     parser.add_argument("--spec", help="Single carousel JSON spec.")
     parser.add_argument("--in-dir", help="Directory of carousel JSON specs.")
     parser.add_argument("--out-root", help="Output root. Defaults to workspace/accounts/blob/production/ready/YYYY-MM-DD.")
     parser.add_argument("--hook-bank", help="Optional local image bank for cover/hook slides.")
     parser.add_argument("--image-bank", help="Optional local image bank for body/CTA slides.")
     parser.add_argument("--style", choices=["native", "editorial"], default="native", help="native = basic TikTok text overlays on photos; editorial = branded template.")
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok", help="Native overlay treatment. `tiktok` uses yellow headers with white body text; `stroked` is the older all-white style; `stickers` uses white background strips.")
+    parser.add_argument(
+        "--photo-filter",
+        choices=["auto", "none", CINEFILM_50_PRESET, CINEFILM_50_LEGACY_PRESET],
+        default="auto",
+        help="Account-configured by default; Cinefilm preset emulates TikTok Cinefilm at 50% before overlays.",
+    )
+    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok", "tiktok-box"], default="tiktok", help="Native overlay treatment. `tiktok-box` matches TikTok's opaque stepped white text boxes; `tiktok` uses yellow headers with white body text; `stroked` and `stickers` retain the older treatments.")
     parser.add_argument("--require-images", action="store_true", help="Fail if no photo-bank images are found.")
     parser.add_argument("--limit", type=int, help="Limit number of decks rendered from --in-dir.")
     parser.add_argument("--skip-zips", action="store_true", help="Skip per-deck and batch zip files; useful when exporting slides directly to Photos.")
+    parser.add_argument("--cohesive-photo-sets", action="store_true", help="Prefer one leaf photo-bank folder per carousel, with other folders used only as fallback.")
+    parser.add_argument("--aspect-ratio", choices=["auto", "9:16", "3:4"], default="auto", help="Output canvas. Auto reads the owning account policy and otherwise uses 9:16.")
+    parser.add_argument("--text-safe-top-ratio", type=float, help="Minimum top margin for TikTok-box text as a fraction of canvas height.")
     parser.add_argument("--date", default=date.today().isoformat())
     args = parser.parse_args()
     c.set_tool("blob_render_carousel")
@@ -1174,7 +2091,41 @@ def main() -> None:
     if not spec_paths:
         c.fail("No carousel JSON specs found.", code="not_found")
 
-    rendered = [render_spec(path, out_root, hook_bank, body_bank, args.style, args.native_text_mode, args.skip_zips) for path in spec_paths]
+    try:
+        render_policy = account_render_policy(spec_paths)
+        aspect_ratio = render_policy["aspect_ratio"] if args.aspect_ratio == "auto" else args.aspect_ratio
+        text_safe_top_ratio = (
+            args.text_safe_top_ratio
+            if args.text_safe_top_ratio is not None
+            else render_policy["text_safe_top_ratio"]
+        )
+        photo_filter = render_policy["photo_filter"]
+        if args.photo_filter != "auto":
+            photo_filter = normalize_photo_filter_policy(
+                None if args.photo_filter == "none" else {
+                    "name": "Cinefilm",
+                    "strength": 0.5,
+                    "preset": args.photo_filter,
+                }
+            )
+        configure_canvas(str(aspect_ratio), text_safe_top_ratio)
+    except (TypeError, ValueError) as exc:
+        c.fail(str(exc), code="bad_config")
+
+    rendered = [
+        render_spec(
+            path,
+            out_root,
+            hook_bank,
+            body_bank,
+            args.style,
+            args.native_text_mode,
+            args.skip_zips,
+            args.cohesive_photo_sets,
+            photo_filter,
+        )
+        for path in spec_paths
+    ]
     batch_entries: list[tuple[Path, str]] = []
     for item in rendered:
         deck_name = Path(item["output_dir"]).name
@@ -1188,6 +2139,13 @@ def main() -> None:
         "count": len(rendered),
         "style": args.style,
         "native_text_mode": args.native_text_mode if args.style == "native" else None,
+        "text_preset": TIKTOK_BOX_PRESET if args.style == "native" and args.native_text_mode == "tiktok-box" else None,
+        "font_family": TIKTOK_SANS_FAMILY,
+        "canvas_width": W,
+        "canvas_height": H,
+        "aspect_ratio": CANVAS_ASPECT_RATIO,
+        "text_safe_top_ratio": TIKTOK_BOX_SAFE_TOP_RATIO if args.style == "native" and args.native_text_mode == "tiktok-box" else None,
+        "cohesive_photo_sets": args.cohesive_photo_sets,
         "hook_bank_count": len(hook_bank),
         "image_bank_count": len(body_bank),
         "batch_slides_zip": rel(batch_slides_zip) if batch_slides_zip else None,

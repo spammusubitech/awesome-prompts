@@ -2,6 +2,18 @@
 
 This folder is the Blob-specific production workspace. It is intentionally local and gitignored.
 
+## Repeatable ADHD Native Plug
+
+Use
+[`adhd-native-blob-plug-playbook.md`](adhd-native-blob-plug-playbook.md) for
+ADHD carousels that recommend an app category, show the matching real Blob
+Screen Time UI on the same slide, disclose the founder relationship, and then
+return to product-free value. Draft new ones from
+[`templates/adhd-native-blob-plug-template.md`](templates/adhd-native-blob-plug-template.md).
+
+The approved structure is `1-3 teach / 4 recommend + prove / 5 disclose / 6-7
+return to value`. Do not turn the screenshot into a standalone slide.
+
 ## Easy Mode
 
 When `workspace/blob-trendwatch/ideas/YYYY-MM-DD.md` exists and your photo banks have images, run one command:
@@ -231,7 +243,7 @@ For post-ready TikToks, use photo banks. Without photo banks, the renderer creat
 
 Each rendered deck also writes `pinterest-inspired-image-prompts.md` so you can source or generate the exact background shots needed for that carousel.
 
-The default native text mode is `stroked`: white Helvetica Neue-style text with black outline and no baked-in TikTok carousel counter. If readability is impossible on a specific image, rerender with `--native-text-mode stickers` as a fallback.
+The default native text mode is `stroked`: white TikTok Sans ExtraBold text with black outline and no baked-in TikTok carousel counter. Every renderer mode uses the bundled TikTok Sans family. If readability is impossible on a specific image, rerender with `--native-text-mode stickers` as a fallback.
 
 ## Optional Scheduling Dry Run
 

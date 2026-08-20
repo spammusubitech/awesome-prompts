@@ -3,6 +3,11 @@
 Use this when the source is examples, screenshots, pasted text, or your own raw idea.
 Codex drafts this first. You review the text, reply with changes, and only then do we render.
 
+For an ADHD carousel with an integrated Blob screenshot, use the dedicated
+[`adhd-native-blob-plug-template.md`](adhd-native-blob-plug-template.md) and
+follow
+[`../adhd-native-blob-plug-playbook.md`](../adhd-native-blob-plug-playbook.md).
+
 ## Intake
 
 - **Product/account**: Blob Screen Time
@@ -18,12 +23,18 @@ Codex drafts this first. You review the text, reply with changes, and only then 
 ## Carousel: draft hook goes here
 
 - **Status**: draft
+- **Experiment ID**: Leave blank to generate a stable ID from this source and title.
+- **Content ID**: Leave blank to generate a versioned ID from the exact creative.
+- **Source URLs**: Add the Reddit/TikTok/Reels permalinks that support this angle; never label unsourced copy "from Reddit."
+- **Parent content ID**: Leave blank for a new bet; set for a variant of an owned winner.
+- **Variant axis**: For a variant, name the one changed variable; otherwise leave blank.
 - **Target theme**:
 - **Reference**:
 - **Platforms**: TikTok carousel, Instagram carousel/Reels
 - **Cover text**:
 - **Final CTA**:
 - **Blob plug**: Mention Blob Screen Time as a small friction tool, not the whole point of the post. At least one product mention should use the full name "Blob Screen Time" so it reads as an app.
+- **Native plug formula**: For a product-integrated carousel, keep slides 1-3 product-free; combine the category tip and real Blob screenshot on slide 4; disclose the founder relationship on slide 5; return to product-free value on slides 6-7.
 - **App blocker framing**: When it fits, recommend the category first: use an app blocker, any app blocker. Then name Blob Screen Time as the specific tool I use or I'm building for this problem.
 - **Wording rule**: Avoid overly edgy cleverness and novelty verbs. In captions, write "I'm building" instead of spelling the contraction out.
 - **Hook rule**: Favor plain internet-native hooks over clever abstractions: "from Reddit," "my therapist made me do," "for people who keep scrolling," "that actually work."
@@ -49,12 +60,19 @@ Codex drafts this first. You review the text, reply with changes, and only then 
 ### Slide 4 - Body
 - **Headline**:
 - **Body**:
-- **Visual**: Scenery/object/routine photo, no person/no face, no baked-in text.
+- **Visual**: For a native plug, use topic-matched scenery behind a real Blob screen; otherwise use a no-face routine photo.
+- **Image path**: Optional real app screenshot.
+- **Background image path**: Optional topic-matched scenery used behind the screenshot.
+- **Image treatment**: Optional `phone_mockup`.
+- **Phone rotation**: Optional degrees; default native-plug value `-3`.
+- **Phone scale**: Optional `0.72` to `1.08`; default native-plug value `0.76`.
+- **Phone offset Y**: Optional vertical shift; default native-plug value `190` when copy sits above the phone.
+- **Text position**: `top` for the native plug layout.
 
 ### Slide 5 - Body
 - **Headline**:
 - **Body**:
-- **Visual**: Scenery/object/routine photo, no person/no face, no baked-in text.
+- **Visual**: For a native plug, accurately disclose the creator relationship here over a no-face routine photo.
 
 ### Slide 6 - Body
 - **Headline**:
@@ -69,3 +87,5 @@ Codex drafts this first. You review the text, reply with changes, and only then 
 ### Caption
 
 Caption goes here.
+
+The renderer automatically appends the account hashtag block; do not add it manually.

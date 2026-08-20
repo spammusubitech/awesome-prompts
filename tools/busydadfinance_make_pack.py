@@ -29,14 +29,25 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ACCOUNTS_ROOT = REPO_ROOT / "workspace" / "accounts"
 TRENDWATCH_ROOT = ACCOUNTS_ROOT / "busydadfinance" / "trendwatch"
 PRODUCTION_ROOT = ACCOUNTS_ROOT / "busydadfinance" / "production"
-DEFAULT_HOOK_BANK = ACCOUNTS_ROOT / "blob" / "production" / "photo-banks" / "hooks"
-DEFAULT_IMAGE_BANK = ACCOUNTS_ROOT / "blob" / "production" / "photo-banks" / "lifestyle"
+PHOTO_BANK_ROOT = PRODUCTION_ROOT / "photo-banks"
+PHOTO_POLICY_VERSION = "busy-dad-private-static-scenes-v1"
+COVER_SUBJECT_CLEARANCE_RULE = (
+    "Never place carousel text over Dad's head or his daughter's head. "
+    "Reposition the text or choose another approved cover."
+)
+SCROLL_STOP_LABEL_RULE = (
+    "Use an optional short scroll-stopping label only when it sharpens a contrarian "
+    "or identity-specific point. The main hook must still work without the label."
+)
+DEFAULT_HOOK_BANK = PHOTO_BANK_ROOT / "hooks" / "back-facing-dad-and-daughter"
+DEFAULT_IMAGE_BANK = PHOTO_BANK_ROOT / "lifestyle" / "approved"
+MOTION_EXTENSIONS = {".mov", ".mp4", ".m4v", ".avi", ".hevc"}
 CODEX_PYTHON = Path.home() / ".cache" / "codex-runtimes" / "codex-primary-runtime" / "dependencies" / "python" / "bin" / "python3"
 
 SEED_SIGNALS = [
     {
-        "title": "Parent money listicle",
-        "why": "Saveable posts that turn chaotic family money into 5 concrete moves.",
+        "title": "The hidden cost of responsible money behavior",
+        "why": "The account's strongest posts expose what optimization costs in time, flexibility, family presence, or mental bandwidth.",
     },
     {
         "title": "Early retirement without hustle-core",
@@ -47,8 +58,8 @@ SEED_SIGNALS = [
         "why": "Parents want simple defaults because decision fatigue is already high.",
     },
     {
-        "title": "One-number finance hooks",
-        "why": "Hooks built around one number are specific enough to stop the scroll.",
+        "title": "Concrete numbers and mechanisms",
+        "why": "A dollar amount, rate, or explicit cause-and-effect earns the right to use denser copy.",
     },
     {
         "title": "Family tradeoff reframes",
@@ -61,11 +72,11 @@ SEED_SIGNALS = [
 ]
 
 HOOK_FORMULAS = [
-    "Your kid does not need you rich. They need you consistent.",
-    "The boring money moves that buy your family freedom.",
-    "Early retirement for parents starts with one number.",
-    "Stop making investing harder than bedtime.",
-    "The budget is not the goal. More breathing room is the goal.",
+    "You can earn more money. You cannot make your kids little again.",
+    "The responsible money move that quietly costs your family time.",
+    "A paid-off house is not always the safest choice.",
+    "The budget is not the goal. More breathing room is.",
+    "Build wealth without turning your life into a spreadsheet.",
 ]
 
 IDEAS = [
@@ -74,7 +85,10 @@ IDEAS = [
         "source_pattern": "Identity reframe for parent finance.",
         "target_theme": "parent money habits / long-term investing",
         "hook": "Your kid does not need you rich. They need you consistent.",
+        "closing": "Consistency compounds, even when family life is loud.",
         "cta": "Save this if you are building quiet wealth while raising kids.",
+        "caption_thesis": "The best family money plan is not the most impressive one. It is the one that still runs when work is busy and the house is loud.",
+        "caption_nuance": "Automate the important pieces, keep enough cash for real life, and let consistency do more of the work.",
         "test_variants": "Your family does not need flashy money; Your kid needs your money system to be boring; The dad finance reset nobody posts.",
         "slides": [
             ("You do not need a perfect plan", "You need a few money defaults that still work when the house is loud."),
@@ -98,7 +112,10 @@ IDEAS = [
         "source_pattern": "Saveable listicle with early-retirement payoff.",
         "target_theme": "financial independence / family systems",
         "hook": "The boring money moves that buy your family freedom.",
-        "cta": "Follow for realistic family finance and early-retirement systems.",
+        "closing": "Money is useful when it gives your family more control over its week.",
+        "cta": "Save this as a reminder of what the boring work is buying.",
+        "caption_thesis": "Quiet wealth is mostly a widening gap between what comes in and what your family needs—then investing that gap consistently.",
+        "caption_nuance": "The payoff is not a prettier spreadsheet. It is having more choices about how your family spends its time.",
         "test_variants": "Money moves that make life less expensive later; The boring path to more family options; Quiet wealth moves for busy parents.",
         "slides": [
             ("Know the monthly burn", "Freedom starts with knowing what your family actually needs to live."),
@@ -122,7 +139,10 @@ IDEAS = [
         "source_pattern": "One-number educational hook.",
         "target_theme": "early retirement / financial independence",
         "hook": "Early retirement for parents starts with one number.",
-        "cta": "Educational only, not financial advice. Save this and run your own numbers.",
+        "closing": "The number is a compass, not a score.",
+        "cta": "Save this and run your own numbers.",
+        "caption_thesis": "A useful financial-independence target starts with what your family actually spends, not a number borrowed from somebody online.",
+        "caption_nuance": "Use it to make tradeoffs clearer, then leave room for childcare, healthcare, housing, and the parts of family life that do not stay predictable.",
         "test_variants": "The family FI number nobody wants to calculate; Parents need this number before investing more; Your retirement math starts here.",
         "slides": [
             ("Start with annual spending", "Not your income. Not your dream number. What your family actually spends."),
@@ -138,7 +158,7 @@ IDEAS = [
             "Kids backpack, insurance paperwork, and notebook on a table.",
             "Parent reviewing numbers late evening, cropped hands only.",
             "Simple tradeoff list on paper with pen and coffee.",
-            "Educational disclaimer end slide over clean desk.",
+            "Simple save/share end slide over clean desk.",
         ],
     },
     {
@@ -146,7 +166,10 @@ IDEAS = [
         "source_pattern": "Parent-specific analogy for investing basics.",
         "target_theme": "beginner investing / parent systems",
         "hook": "Stop making investing harder than bedtime.",
-        "cta": "Save this as a simple investing sanity check. Not financial advice.",
+        "closing": "A boring plan leaves more attention for your actual life.",
+        "cta": "Save this as a simple investing sanity check.",
+        "caption_thesis": "Most busy parents do not need a more exciting investing process. They need a simple one they can keep using.",
+        "caption_nuance": "Automate contributions, respect your family's cash needs, and stop treating every market move like a decision you have to make.",
         "test_variants": "Investing basics for dads who are tired; Your portfolio does not need drama; Make investing boring enough to repeat.",
         "slides": [
             ("Pick the boring default", "A simple diversified plan beats constantly hunting for the clever move."),
@@ -170,7 +193,10 @@ IDEAS = [
         "source_pattern": "Specific parent pain point with practical reframing.",
         "target_theme": "childcare costs / family budgeting",
         "hook": "If daycare is wrecking your budget, zoom out first.",
+        "closing": "Daycare is a season. Plan now for what comes after it.",
         "cta": "Send this to a parent who is trying to make the math work.",
+        "caption_thesis": "Daycare can make a healthy income feel broken, but it is usually a season—not a permanent verdict on your finances.",
+        "caption_nuance": "Protect the basics, keep good habits alive where you can, and decide now where that cash flow goes when the cost finally drops.",
         "test_variants": "Daycare is expensive, but do not panic-budget; The childcare budget reset; Before daycare makes you quit investing.",
         "slides": [
             ("Treat it like a season", "Childcare can be brutal, but it is not always a permanent line item."),
@@ -348,7 +374,7 @@ def write_trend_files(run_date: str) -> tuple[Path, Path, Path]:
         "## Compliance Notes",
         "- Keep investing content educational.",
         "- Do not imply guaranteed returns, personalized advice, or a specific security recommendation.",
-        "- Include caption-level disclaimers for investing and early-retirement math.",
+        "- Do not add generic financial-advice disclaimers; use accurate, non-personalized wording instead.",
         "",
     ])
     trend_path.write_text("\n".join(trend_lines), encoding="utf-8")
@@ -390,13 +416,23 @@ def write_trend_files(run_date: str) -> tuple[Path, Path, Path]:
 
 
 def spec_for(idea: dict, idx: int, ideas_path: Path, run_date: str, cta_enabled: bool) -> dict:
-    slides = [{
+    hook_label = str(idea.get("hook_label") or "").strip()
+    cover_slide = {
         "slide": 1,
         "role": "cover",
         "text": idea["hook"],
         "visual_direction": idea["visuals"][0],
-        "design_notes": "Large native TikTok-style text over a faceless parent finance photo.",
-    }]
+        "protect_subject_heads": True,
+        "design_notes": (
+            "Large native TikTok-style text over a faceless parent finance photo. "
+            + COVER_SUBJECT_CLEARANCE_RULE
+        ),
+    }
+    if hook_label:
+        cover_slide["hook_label"] = hook_label
+        cover_slide["text_blocks"] = [hook_label, idea["hook"]]
+        cover_slide["design_notes"] += " " + SCROLL_STOP_LABEL_RULE
+    slides = [cover_slide]
     for slide_num, ((headline, body), visual) in enumerate(zip(idea["slides"], idea["visuals"][1:6]), start=2):
         slides.append({
             "slide": slide_num,
@@ -409,17 +445,14 @@ def spec_for(idea: dict, idx: int, ideas_path: Path, run_date: str, cta_enabled:
     slides.append({
         "slide": 7,
         "role": "cta",
-        "headline": "Save this" if not cta_enabled else "Follow Busydadfinance",
-        "text": idea["cta"] if cta_enabled else "Use this as a starting point, then run your own numbers.",
+        "headline": idea["closing"],
+        "text": idea["cta"] if cta_enabled else "",
         "visual_direction": idea["visuals"][6],
-        "design_notes": "Soft creator CTA. Keep disclaimer in the caption, not as heavy slide text.",
+        "design_notes": "Close the thesis with a standalone payoff. A save or send prompt is optional; never use a generic follow CTA.",
     })
-    disclaimer = "Educational only, not financial advice. Run your own numbers."
     caption = (
-        f"{idea['hook']}\n\n"
-        "For busy parents, the best money system is usually the one you can repeat when life is not calm.\n\n"
-        f"{disclaimer}\n\n"
-        "#personalfinance #dadfinance #financialindependence #investing #parenting"
+        f"{idea['caption_thesis']}\n\n"
+        f"{idea['caption_nuance']}"
     )
     return {
         "schema_version": "1.0",
@@ -431,8 +464,9 @@ def spec_for(idea: dict, idx: int, ideas_path: Path, run_date: str, cta_enabled:
         "reference_trend_or_source": idea["source_pattern"],
         "format": "7-slide faceless aesthetic carousel",
         "platforms": ["TikTok carousel", "Instagram carousel/Reels"],
+        "hook_label": hook_label or None,
         "cover_text": idea["hook"],
-        "final_cta": idea["cta"] if cta_enabled else "No follow CTA on this version.",
+        "final_cta": idea["closing"],
         "blob_plug": "None. This is a Busydadfinance creator pack.",
         "faceless_image_notes": [
             "Use faceless parent finance visuals: hands, desk, kitchen counter, budget notebook, laptop, coffee, school paperwork.",
@@ -447,7 +481,8 @@ def spec_for(idea: dict, idx: int, ideas_path: Path, run_date: str, cta_enabled:
             "test_variants": idea["test_variants"],
             "out_date": run_date,
             "cta_enabled": cta_enabled,
-            "financial_disclaimer": disclaimer,
+            "creative_policy": "busy-dad-account-audit-v1",
+            "caption_policy": "substantive copy; approved high-volume hashtags are added at render time",
         },
     }
 
@@ -460,6 +495,7 @@ def spec_to_markdown(spec: dict) -> str:
         f"- **Target theme**: {spec['target_theme']}",
         f"- **Reference trend/source**: {spec['reference_trend_or_source']}",
         f"- **Format**: {spec['format']}",
+        *([f"- **Hook label**: {spec['hook_label']}"] if spec.get("hook_label") else []),
         f"- **Cover text**: {spec['cover_text']}",
         f"- **Final CTA**: {spec['final_cta']}",
         "",
@@ -933,7 +969,7 @@ def write_digest(review_dir: Path, run_manifest: dict, trend_path: Path, status_
         "## Notes",
         "",
         "- Current visuals use the existing local lifestyle photo bank. Replace with parent/dad finance images for final posting if the generic photos feel off-niche.",
-        "- Captions include educational disclaimers for investing/early-retirement content.",
+        "- Captions omit generic financial-advice disclaimers and use only the account's approved high-volume hashtag set.",
         "",
     ])
 
@@ -963,6 +999,20 @@ def image_count(path: Path) -> int:
     return sum(1 for item in path.rglob("*") if item.suffix.lower() in exts) if path.exists() else 0
 
 
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def motion_files(path: Path) -> list[Path]:
+    if not path.exists():
+        return []
+    return sorted(item for item in path.rglob("*") if item.is_file() and item.suffix.lower() in MOTION_EXTENSIONS)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate one local Busydadfinance content batch.")
     parser.add_argument("--date", default=date.today().isoformat())
@@ -970,7 +1020,12 @@ def main() -> None:
     parser.add_argument("--cta-policy", choices=["all", "mixed", "none"], default="mixed")
     parser.add_argument("--hook-bank", default=rel(DEFAULT_HOOK_BANK))
     parser.add_argument("--image-bank", default=rel(DEFAULT_IMAGE_BANK))
-    parser.add_argument("--native-text-mode", choices=["stroked", "stickers", "tiktok"], default="tiktok")
+    parser.add_argument(
+        "--native-text-mode",
+        choices=["stroked", "stickers", "tiktok", "tiktok-box"],
+        default="tiktok-box",
+        help="Text overlay treatment; Busy Dad defaults to reference-matched stepped white TikTok boxes.",
+    )
     parser.add_argument("--style", choices=["native", "editorial"], default="native")
     parser.add_argument("--python", default=default_python())
     args = parser.parse_args()
@@ -978,9 +1033,37 @@ def main() -> None:
 
     hook_bank = resolve_repo_path(args.hook_bank, DEFAULT_HOOK_BANK)
     image_bank = resolve_repo_path(args.image_bank, DEFAULT_IMAGE_BANK)
-    total_images = image_count(hook_bank) + image_count(image_bank)
-    if total_images == 0:
-        c.fail("No local photo-bank images found.", code="missing_photo_bank")
+    if not is_within(hook_bank, DEFAULT_HOOK_BANK):
+        c.fail(
+            f"Busy Dad Finance covers must come from {rel(DEFAULT_HOOK_BANK)}.",
+            code="photo_policy",
+        )
+    if not is_within(image_bank, DEFAULT_IMAGE_BANK):
+        c.fail(
+            f"Busy Dad Finance body photos must come from {rel(DEFAULT_IMAGE_BANK)}.",
+            code="photo_policy",
+        )
+    motion = motion_files(hook_bank) + motion_files(image_bank)
+    if motion:
+        c.fail(
+            "Busy Dad Finance accepts static images only; remove Live Photo/video companions from approved banks.",
+            code="motion_not_allowed",
+            files=[rel(path) for path in motion],
+        )
+    hook_images = image_count(hook_bank)
+    body_images = image_count(image_bank)
+    total_images = hook_images + body_images
+    if hook_images == 0:
+        c.fail(
+            "No approved back-facing dad-and-daughter cover photos found. Add reviewed static images to "
+            f"{rel(DEFAULT_HOOK_BANK)}.",
+            code="missing_cover_bank",
+        )
+    if body_images == 0:
+        c.fail(
+            f"No approved family-face-safe body photos found. Add reviewed static images to {rel(DEFAULT_IMAGE_BANK)}.",
+            code="missing_body_bank",
+        )
 
     trend_path, status_path, ideas_path = write_trend_files(args.date)
     spec_dir, _ = write_specs(args.date, ideas_path, args.limit, args.cta_policy)
@@ -994,9 +1077,12 @@ def main() -> None:
         "--out-root", rel(ready_dir),
         "--style", args.style,
         "--native-text-mode", args.native_text_mode,
+        "--aspect-ratio", "3:4",
+        "--text-safe-top-ratio", "0.14",
         "--hook-bank", rel(hook_bank),
         "--image-bank", rel(image_bank),
         "--require-images",
+        "--cohesive-photo-sets",
         "--limit", str(args.limit),
     ])
 
@@ -1014,6 +1100,13 @@ def main() -> None:
         "limit": args.limit,
         "style": args.style,
         "native_text_mode": args.native_text_mode,
+        "photo_policy": {
+            "version": PHOTO_POLICY_VERSION,
+            "covers": "back-facing-dad-and-daughter-only",
+            "dad_or_daughter_visible_faces": "forbidden",
+            "motion": "static-images-only",
+            "selection": "prefer-one-scene-set-with-soft-fallback",
+        },
         "photo_bank_images": total_images,
         "render": render_data,
     }

@@ -1,7 +1,13 @@
 ---
 name: carousel-conveyor
-description: Turn trendwatched hook ideas into finished TikTok/Instagram photo carousels for a recurring AI persona, then schedule them via a posting tool (e.g. Postiz). Trigger when the user wants to build carousels for a character, stand up a new persona, generate reusable cover photos, render slide decks with captions, or plan/schedule carousel posts. The downstream complement to the trendwatch skill: trendwatch decides WHAT to post; this skill PRODUCES and SCHEDULES it with a specific persona's face and lore. Cost-aware by design — generate a reusable POOL of face photos ONCE per persona, then composite captions for free and reuse the photos across many carousels.
-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, AskUserQuestion
+description: >-
+  Turn trendwatched hook ideas into finished TikTok/Instagram photo carousels
+  for a recurring AI persona, then schedule them through a posting tool such
+  as Postiz. Use when building carousels for a character, standing up a new
+  persona, generating reusable cover photos, rendering slide decks with
+  captions, or planning and scheduling carousel posts. This is the production
+  complement to trendwatch: it produces and schedules ideas with a specific
+  persona's face and lore while reusing a cost-efficient photo pool.
 ---
 
 # Carousel Conveyor
@@ -11,11 +17,9 @@ recurring AI persona. It is the production half of the content system: the
 **trendwatch** skill produces the hooks/formats; this skill renders them as
 7-slide carousels in a persona's voice and face, then schedules them to TikTok.
 
-> The script names below (`gen_persona_ref.py`, `cover_bank.py`, builders,
-> `schedule_batch.py`) refer to a reference implementation — a few hundred lines
-> of Python around the Gemini image API, PIL, and the Postiz API. The scripts are
-> trivial to rebuild; the **operating principles and the prompt blocks are the
-> transferable asset**.
+The shared CLIs below provide the durable manifest, Postiz, batching, and
+measurement layer. Persona-specific reference/cover builders remain small
+adapters around the image API and PIL.
 
 ## Shared tools
 
@@ -25,9 +29,13 @@ The repo's [`tools/`](../../tools/README.md) CLIs cover the primitives this skil
 |---|---|---|
 | 2-3 | `gen_image.py` | The ONE paid step: generate the locked reference (text→image) and each cover (ONE-hop image-edit of that ref) |
 | 4 | `caption_composite.py` | The "text is free" step — composite captions in PIL with 8.5% side margins and 15% top/bottom text bands; never regenerate a photo to change words |
+| 4-5 | `content_manifest.py` | Give every deck stable content/experiment IDs, hash its ordered media + caption, and bind visual approval to those exact bytes |
 | 5 | `safe_zones.py` | Optional extra gate: verify slides sit inside platform safe zones + read at thumbnail size |
 | 6A | `export_to_photos.py` | Manual-posting handoff: after approval, import the ordered deck into a type-specific iCloud Photos album and save the post caption on slide 1 |
-| 6B | `schedule_post.py` | Batch-schedule via Postiz with AI-disclosure on; **defaults to `--dry-run`, needs `--live` to post** |
+| 6B | `schedule_post.py` | Create one Postiz draft, TikTok upload draft, schedule, or immediate post; **defaults to `--dry-run`** |
+| 6B | `schedule_batch.py` | Discover manifests, avoid duplicate content/occupied slots/daily cover repeats, then execute the configured Postiz policy |
+| 6-7 | `content_ledger.py` / `metrics_cycle.py` | Persist publication IDs and feed owned-post performance back into trendwatch decisions |
+| 6-7 | `posting_time_analysis.py` | Learn platform-specific local weekday/time windows from comparable owned-post checkpoints; save evidence for confidence-gated scheduling |
 
 Keys: `GEMINI_API_KEY`, `POSTIZ_API_KEY`. Full map + flags in [`tools/README.md`](../../tools/README.md).
 
@@ -57,8 +65,9 @@ over those photos **for free** with PIL. A persona costs ~$0.60 to stand up
    controlled imperfections + camera artifacts + a hard negative clause.
 4. **Generate at ~1k, not 2k/4k.** TikTok recompresses anyway; 1080×1920 (9:16)
    is the target. Higher res just burns money and reads glossier.
-5. **GATE before scheduling — HARD RULE.** The pipeline auto-schedules, so it
-   must be gated. ALWAYS: build with no posting, render the slides, present them
+5. **GATE before platform delivery — HARD RULE.** A Postiz-only draft may be
+   created before review; TikTok upload, schedule, and immediate-post modes must
+   be gated. ALWAYS: render the slides, present them
    for the user's visual review of **character consistency** (same face, same
    defining features every slide), and schedule ONLY the carousels the user
    approves. Never auto-publish unreviewed faces.
@@ -80,6 +89,16 @@ over those photos **for free** with PIL. A persona costs ~$0.60 to stand up
     reads completely differently for a 22yo British budget-stylist barista vs a
     34yo busy mum — that difference is the whole point. Pull the voice from the
     persona's `brief`; never write generic copy.
+11. **Optimize timing only after comparable owned evidence.** Generic
+    "best-time" lists are not a scheduling input. Use the account timezone,
+    fixed-age metrics, per-platform analysis, independent creative groups, and
+    conservative confidence gates. Preserve configured slots as the fallback
+    and keep a deterministic exploration share so the model can adapt.
+12. **TikTok Sans is a production invariant.** Render every account with the
+    bundled TikTok Sans variable font. Never substitute a system font. Approval
+    must fail when `render-manifest.json` does not declare
+    `font_family: "TikTok Sans"`; the typography configuration is hash-bound
+    with the media and caption.
 
 ## The economy (why it's cheap)
 
@@ -138,7 +157,8 @@ ONLY for judgment/operational facts:
    --list-channels` (returns each channel's handle + platform + id), then
    confirm the persona→handle→id mapping with the user before writing it to
    config. Never hardcode handles — always discover them from the tool.
-9. **Final go/no-go** after the visual gate (principle 5).
+9. **Final go/no-go** after the visual gate for TikTok upload, schedule, or
+   immediate posting. A Postiz-only draft does not need this gate.
 
 ## Step 1 — Persona setup (register in code, once)
 
@@ -234,6 +254,35 @@ margin = 8.5% of width, top band = 15%, bottom band = 15%, font auto-fit so
 nothing ever overflows. Captions can't be misspelled or off-grid because
 they're code, not generation.
 
+**Shared carousel typeface — hard requirement** — every account and every
+production carousel renderer uses the bundled TikTok Sans variable font.
+Choose its named weight by the treatment's hierarchy
+(Regular/Medium/Bold/ExtraBold); do not substitute Arial, Helvetica, SF Pro,
+Avenir, or another system font. Use `tools/blob_render_carousel.py`, whose
+production default is `--native-text-mode tiktok`; do not add a per-account
+font override.
+
+**Fixed baseline rhythm** — multi-line text advances by canonical TikTok Sans
+font metrics, never by the visible bounds of each individual line. Letters with
+descenders or punctuation must not change the spacing above or below a line.
+
+**Connected native boxes** — TikTok-style white-box paragraphs render as one
+connected, supersampled stepped silhouette, not as visually pinched stacks of
+independent rounded rectangles. Neighboring lines with nearly equal widths snap
+to one shared edge; substantial width changes keep softly rounded convex outer
+corners and concave inner step corners, with no sharp 90-degree notches.
+Use slightly more vertical than horizontal breathing room around the ink, while
+increasing the line overlap by the same amount so baseline spacing does not
+change. Use TikTok Sans SemiBold for this treatment; outlined treatments remain
+ExtraBold.
+
+**Protected subject features** — honor account-level clearance rules for cover
+subjects. When an account says heads or faces must stay unobstructed, the visual
+gate rejects any text collision even when the subject faces away from camera.
+Use normalized `subject_boxes` or `avoid_regions` to make the renderer try a
+clean position. If no clean position fits, use another cover or revise the wrap;
+never waive the rule just to preserve the first layout.
+
 ## Step 4 — Build the carousels
 
 Each builder = reuse a banked cover (slide 1) + app-screen images + free PIL
@@ -244,8 +293,27 @@ concept entry per persona holds: `key`, `cover`, `cta_cover`, `hook`,
 `cta_head`, `cta_sub`, `caption` — written in the persona's brief voice, not
 generically.
 
-Builds write `slide_01..07.png`, `slides.json`, and `caption.txt`. Nothing
-posts at build time.
+Before writing those fields, read the account's production style guide and
+treat its hook direction as a hard constraint. Voice never overrides cover
+clarity. Apply the account's stated one-second comprehension test before
+rendering: a viewer must be able to name the concern and promised value from
+slide 1 alone. If the account does not define a hook policy, default to a plain,
+specific problem/solution hook and move wit, metaphors, and slang into later
+slides or the caption.
+
+Builds write `slide_01..07.png`, `slides.json`, `caption.txt`, and
+`content-manifest.json`. Nothing posts at build time. The manifest carries
+source URLs, parent/variant lineage, and hashes for the ordered assets and copy.
+The renderer must also write `font_family: "TikTok Sans"` plus the native text
+mode/preset into `render-manifest.json`; `content_manifest.py --approve` binds
+that typography contract and rejects a missing or different font family.
+
+For subtle product integrations, follow the
+[`4-5-6 native product plug formula`](references/native-product-plug-formula.md):
+slides 1-3 teach without the product; slide 4 combines a category-level tip and
+a real app screenshot inside the scenery-backed phone treatment; slide 5
+discloses the creator's relationship; slides 6-7 return to standalone value and
+a non-product CTA. Never give the screenshot a standalone promotional slide.
 
 ## Step 5 — GATE (mandatory visual review)
 
@@ -253,10 +321,20 @@ Before scheduling ANYTHING (principle 5):
 1. Read several slides per carousel (at minimum slide_01 cover, one content
    slide, slide_07 CTA) with the Read tool so you can SEE them.
 2. Check: same face + same defining features every slide; UGC-natural not
-   glossy; captions correct + on-brand; watermark = right @handle.
+   glossy; protected heads/faces are not covered by text; captions correct +
+   on-brand; watermark = right @handle; render manifest says
+   `font_family: "TikTok Sans"` and the intended text mode.
 3. Present them to the user and get explicit approval.
-4. Schedule ONLY approved carousels. If a cover looks glossy/inconsistent,
+4. Bind the approval to the exact current files:
+
+   ```bash
+   python3 tools/content_manifest.py --in-dir <rendered-carousel> \
+     --approve --approved-by <reviewer>
+   ```
+
+5. Schedule ONLY approved carousels. If a cover looks glossy/inconsistent,
    regenerate that cover (Step 3) and rebuild (Step 4, free) before scheduling.
+   Rebuilding an asset or changing the caption invalidates approval.
 
 ## Step 6 — Distribute
 
@@ -278,14 +356,30 @@ For automated posting/scheduling:
 
 - List the posting tool's channels with `tools/schedule_post.py --list-channels`,
   confirm persona→handle→id mapping with the user, write to config.
+- Choose one account policy explicitly:
+  - `draft_only` → Postiz-only drafts; rendered manifests are eligible.
+  - `platform_draft` → TikTok `UPLOAD` for completion in TikTok; approval required.
+  - `approved_schedule` → direct scheduling into future slots; approval required.
+  - `approved_now` → direct immediate post; approval required.
 - Batch scheduling is **gap-aware**: build the future slot pool from configured
   posting slots (e.g. 08:30 / 11:30 / 21:00 local), query the tool for slots
   already booked on that channel, drop them, assign each carousel to the
   earliest free slot. Never double-book; record results in a ledger file.
+- After each metrics pass, run `tools/posting_time_analysis.py --config
+  <account-config> --out <account-workspace>/ops/posting-time-analysis.json`.
+  With `timing_optimization.enabled`, batch scheduling applies only fresh joint
+  day×time windows that clear the high-confidence post/group thresholds. The
+  dry run reports whether each item used a learned window, an exploration slot,
+  or a configured fallback and why. For multi-platform batches, set the primary
+  platform explicitly because Postiz gives the combined delivery one time.
 - Ordering: interleave so one app-demo-family carousel lands at each day's
   first slot, and principle 8 holds (no slide-1 cover repeats within a day).
-- ⚠️ The batch scheduler POSTS LIVE when run. Only run after the Step 5 gate
-  passes and the user gives the final go. Support `--dry-run` and `--as-draft`.
+- Run `tools/schedule_batch.py --config <account-config>` first. It is an
+  offline dry run. Add `--live` only to create the planned Postiz deliveries;
+  non-draft policies cannot pass unless every manifest still matches approval.
+- An ambiguous Postiz create timeout is never retried automatically. Reconcile
+  the Postiz channel first, then explicitly allow a retry only when no duplicate
+  exists.
 
 ## Invocation modes
 
@@ -309,6 +403,7 @@ For automated posting/scheduling:
 | Same photo would repeat in a day | Reorder the batch; relegate the repeat to a CTA slide (principle 8) |
 | Channel id unknown | List channels via the posting tool; confirm mapping with user before writing config |
 | Caption/handle wrong | Just rebuild — text is free PIL, never a regeneration |
+| Approval reports `typography_required` | Re-render with `tools/blob_render_carousel.py`; never bypass the TikTok Sans gate or patch the manifest by hand |
 
 ## Relationship to trendwatch
 
@@ -319,6 +414,6 @@ For automated posting/scheduling:
   face + voice + lore, renders the slides, and schedules them.
 
 When building, pull the source hook from the latest trendwatch `ideas/` file and
-keep the persona's `brief` voice. Winners logged in trendwatch's `experiments.md`
-should drive which formats you build more variants of (vary persona/cover/setting
-per trendwatch principle 7).
+keep the persona's `brief` voice. Final `SCALE` decisions in the content ledger
+(shown in generated `experiments.md`) drive the 60% winner-variant allocation;
+each child carries `parent_content_id` and changes one axis only.

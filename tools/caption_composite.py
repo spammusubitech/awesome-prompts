@@ -20,6 +20,7 @@ import json
 import os
 
 import _common as c
+from carousel_fonts import tiktok_sans_font
 
 SAFE_X = 0.085   # left/right safe margin
 TOP_BAND = 0.15  # keep text away from the screen edge
@@ -29,20 +30,12 @@ AVOID_GAP = 44
 
 def find_font(size, font_path=None):
     from PIL import ImageFont
-    candidates = [font_path] if font_path else []
-    candidates += [
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/Library/Fonts/Arial.ttf",
-    ]
-    for path in candidates:
-        if path and os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except OSError:
-                continue
-    return ImageFont.load_default(size=size)
+    if font_path and os.path.exists(font_path):
+        try:
+            return ImageFont.truetype(font_path, size)
+        except OSError:
+            pass
+    return tiktok_sans_font(size, weight=700)
 
 
 def wrap(draw, text, font, max_w):
@@ -224,6 +217,7 @@ def main():
 
     c.emit({
         "out": args.out, "size": [W, H], "font_size": size, "lines": lines,
+        "font": {"family": font.getname()[0], "style": font.getname()[1]},
         "text_box": [round((W - block_w) / 2), y0, round(block_w), block_h],
         "safe_margins": {"x_px": safe_x, "top_px": top_limit, "bottom_px": H - bot_limit},
         "avoid_boxes": avoid_boxes,
