@@ -751,23 +751,54 @@ def tiktok_box_text_blocks(spec: dict, slide: dict) -> list[str]:
     return blocks
 
 
+def _wrap_tiktok_box_explicit_line(
+    draw: ImageDraw.ImageDraw,
+    explicit_line: str,
+    fnt,
+    max_width: int,
+) -> list[str]:
+    """Wrap one authored line and avoid a lone final word when possible."""
+    words = explicit_line.split()
+    if not words:
+        return []
+    wrapped = [words[0]]
+    for word in words[1:]:
+        candidate = f"{wrapped[-1]} {word}"
+        if text_size(draw, candidate, fnt)[0] <= max_width:
+            wrapped[-1] = candidate
+        else:
+            wrapped.append(word)
+
+    # TikTok's native layouts look accidental when auto-wrap strands one word
+    # on the final line. Pull one word down from the preceding line whenever
+    # the resulting two-word line still fits. Explicit one-word authored lines
+    # (for example compact lists) never reach this branch.
+    if len(words) >= 3 and len(wrapped) > 1 and len(wrapped[-1].split()) == 1:
+        previous_words = wrapped[-2].split()
+        if len(previous_words) > 1:
+            balanced_last = f"{previous_words[-1]} {wrapped[-1]}"
+            if text_size(draw, balanced_last, fnt)[0] <= max_width:
+                wrapped[-2] = " ".join(previous_words[:-1])
+                wrapped[-1] = balanced_last
+    return wrapped
+
+
 def wrap_tiktok_box_lines(draw: ImageDraw.ImageDraw, text: str, fnt, max_width: int) -> list[str]:
     """Wrap a block while preserving intentional single-line breaks."""
     lines: list[str] = []
     for explicit_line in str(text).splitlines() or [""]:
-        words = explicit_line.split()
-        if not words:
-            continue
-        current = words[0]
-        for word in words[1:]:
-            candidate = f"{current} {word}"
-            if text_size(draw, candidate, fnt)[0] <= max_width:
-                current = candidate
-            else:
-                lines.append(current)
-                current = word
-        lines.append(current)
+        lines.extend(_wrap_tiktok_box_explicit_line(draw, explicit_line, fnt, max_width))
     return lines
+
+
+def tiktok_box_has_orphan(draw: ImageDraw.ImageDraw, text: str, fnt, max_width: int) -> bool:
+    """Return true when best-effort balancing still strands a final word."""
+    for explicit_line in str(text).splitlines() or [""]:
+        words = explicit_line.split()
+        wrapped = _wrap_tiktok_box_explicit_line(draw, explicit_line, fnt, max_width)
+        if len(words) >= 3 and len(wrapped) > 1 and len(wrapped[-1].split()) == 1:
+            return True
+    return False
 
 
 def snap_close_tiktok_box_widths(widths: list[int], threshold: int) -> list[int]:
@@ -806,9 +837,14 @@ def tiktok_box_layout(
     max_text_width = max_box_width - pad_x * 2
 
     fitted = None
-    for size in range(start, minimum - 1, -1):
+    # Permit a modest extra reduction when the nominal minimum would otherwise
+    # strand one word. This is preferable to publishing a visibly accidental
+    # orphan, while retaining a hard readability floor.
+    orphan_floor = max(28, round(minimum * 0.80))
+    for size in range(start, orphan_floor - 1, -1):
         fnt = tiktok_box_font(size)
         wrapped = [wrap_tiktok_box_lines(draw, block, fnt, max_text_width) for block in blocks]
+        orphaned = any(tiktok_box_has_orphan(draw, block, fnt, max_text_width) for block in blocks)
         wrapped = [lines for lines in wrapped if lines]
         line_box_h = size + pad_y * 2
         block_heights = [
@@ -834,8 +870,13 @@ def tiktok_box_layout(
             "line_box_h": line_box_h,
             "width": max(widths, default=0),
             "height": total_h,
+            "orphaned": orphaned,
         }
-        if total_h <= max_height and all(width <= max_box_width for width in widths):
+        if (
+            total_h <= max_height
+            and all(width <= max_box_width for width in widths)
+            and not orphaned
+        ):
             return fitted
     return fitted or {
         "font": tiktok_box_font(minimum),
@@ -850,10 +891,18 @@ def tiktok_box_layout(
         "line_box_h": minimum + pad_y * 2,
         "width": 0,
         "height": 0,
+        "orphaned": False,
     }
 
 
-def choose_tiktok_box_y(preferred_y: int, block_w: int, block_h: int, slide: dict) -> int:
+def choose_tiktok_box_y(
+    preferred_y: int,
+    block_w: int,
+    block_h: int,
+    slide: dict,
+    *,
+    prefer_preferred: bool = False,
+) -> int:
     """Place boxed text in the reference's upper-half band while honoring avoid boxes."""
     safe_top = round(H * TIKTOK_BOX_SAFE_TOP_RATIO)
     safe_bottom = round(H * 0.78)
@@ -886,12 +935,15 @@ def choose_tiktok_box_y(preferred_y: int, block_w: int, block_h: int, slide: dic
             else:
                 add(region[1] + region[3] + avoid_gap)
 
+    if prefer_preferred:
+        add(preferred_y)
     if regions:
         for region in sorted(regions, key=lambda item: item[1]):
             add(region[1] - avoid_gap - block_h)
         for region in sorted(regions, key=lambda item: item[1] + item[3]):
             add(region[1] + region[3] + avoid_gap)
-    add(preferred_y)
+    if not prefer_preferred:
+        add(preferred_y)
     add(safe_top)
 
     for y in candidates:
@@ -899,6 +951,19 @@ def choose_tiktok_box_y(preferred_y: int, block_w: int, block_h: int, slide: dic
         if not any(rects_intersect(candidate_rect, region) for region in regions):
             return y
     return clamp(preferred_y)
+
+
+def tiktok_box_preferred_y(slide: dict, layout: dict) -> tuple[int, bool]:
+    """Return the preferred top and whether a short cover owns that priority."""
+    is_cover = slide.get("role") == "cover"
+    line_count = sum(len(lines) for lines in layout.get("blocks", []))
+    auto_position = requested_text_position(slide) == "auto"
+    if is_cover and auto_position and 1 <= line_count <= 3:
+        # Short native hooks should sit around the upper-third axis, not drift
+        # to the visual center just because that position happens to be clear.
+        return round(H / 3 - layout.get("height", 0) / 2), True
+    preferred_top_ratio = max(0.12, TIKTOK_BOX_SAFE_TOP_RATIO)
+    return round(H * preferred_top_ratio), False
 
 
 def draw_smooth_tiktok_box_background(
@@ -1053,8 +1118,14 @@ def render_tiktok_box_slide(spec: dict, slide: dict, canvas: Image.Image) -> Non
         return
     draw = ImageDraw.Draw(canvas, "RGBA")
     is_cover = slide.get("role") == "cover"
-    start = round(W * (0.073 if is_cover else 0.052))
-    minimum = round(W * (0.043 if is_cover else 0.037))
+    try:
+        text_size_scale = float(slide.get("text_size_scale", 1.0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("text_size_scale must be a number between 0.60 and 1.25") from exc
+    if not 0.60 <= text_size_scale <= 1.25:
+        raise ValueError("text_size_scale must be between 0.60 and 1.25")
+    start = round(W * (0.073 if is_cover else 0.052) * text_size_scale)
+    minimum = round(W * (0.043 if is_cover else 0.037) * text_size_scale)
     layout = tiktok_box_layout(
         draw,
         blocks,
@@ -1063,8 +1134,14 @@ def render_tiktok_box_slide(spec: dict, slide: dict, canvas: Image.Image) -> Non
         start=start,
         minimum=minimum,
     )
-    preferred_top_ratio = max(0.12, TIKTOK_BOX_SAFE_TOP_RATIO)
-    y = choose_tiktok_box_y(round(H * preferred_top_ratio), layout["width"], layout["height"], slide)
+    preferred_y, prefer_preferred = tiktok_box_preferred_y(slide, layout)
+    y = choose_tiktok_box_y(
+        preferred_y,
+        layout["width"],
+        layout["height"],
+        slide,
+        prefer_preferred=prefer_preferred,
+    )
     draw_tiktok_box_text(canvas, y, layout)
 
 

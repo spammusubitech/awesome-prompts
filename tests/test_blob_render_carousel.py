@@ -151,6 +151,31 @@ class TikTokBoxRendererTests(unittest.TestCase):
         fnt = renderer.tiktok_box_font(64)
         self.assertEqual(fnt.getname(), ("TikTok Sans", "SemiBold"))
 
+    def test_native_box_accepts_per_slide_text_size_scale(self) -> None:
+        canvas = Image.new("RGBA", (renderer.W, renderer.H), (24, 32, 40, 255))
+        with patch.object(renderer, "tiktok_box_layout", wraps=renderer.tiktok_box_layout) as layout:
+            renderer.render_tiktok_box_slide(
+                {},
+                {
+                    "role": "cover",
+                    "text": "A long cover hook that needs to leave the subject's head unobstructed",
+                    "text_size_scale": 0.75,
+                },
+                canvas,
+            )
+
+        self.assertEqual(layout.call_args.kwargs["start"], round(renderer.W * 0.073 * 0.75))
+        self.assertEqual(layout.call_args.kwargs["minimum"], round(renderer.W * 0.043 * 0.75))
+
+    def test_native_box_rejects_invalid_text_size_scale(self) -> None:
+        canvas = Image.new("RGBA", (renderer.W, renderer.H), (24, 32, 40, 255))
+        with self.assertRaisesRegex(ValueError, "text_size_scale"):
+            renderer.render_tiktok_box_slide(
+                {},
+                {"role": "cover", "text": "A hook", "text_size_scale": 0.5},
+                canvas,
+            )
+
     def test_headline_and_body_become_separate_blocks(self) -> None:
         slide = {
             "role": "body",
@@ -171,6 +196,82 @@ class TikTokBoxRendererTests(unittest.TestCase):
             renderer.tiktok_box_text_blocks({}, slide),
             ["These matter a lot:", "Housing\nDebt\nInvesting", "A random purchase usually doesn't."],
         )
+
+    def test_cover_double_line_break_separates_label_from_hook(self) -> None:
+        slide = {
+            "role": "cover",
+            "text": "Unpopular personal finance opinion:\n\nTake the family trip.",
+        }
+        self.assertEqual(
+            renderer.tiktok_box_text_blocks({}, slide),
+            ["Unpopular personal finance opinion:", "Take the family trip."],
+        )
+
+    def test_native_wrap_avoids_a_single_word_final_line(self) -> None:
+        canvas = Image.new("RGBA", (renderer.W, renderer.H), (24, 32, 40, 255))
+        draw = ImageDraw.Draw(canvas, "RGBA")
+        fnt = renderer.tiktok_box_font(64)
+        text = "alpha beta gamma delta epsilon"
+        max_width = renderer.text_size(draw, "alpha beta gamma delta", fnt)[0]
+
+        lines = renderer.wrap_tiktok_box_lines(draw, text, fnt, max_width)
+
+        self.assertGreater(len(lines), 1)
+        self.assertNotEqual(len(lines[-1].split()), 1)
+        self.assertEqual(lines[-1], "delta epsilon")
+
+    def test_native_layout_reduces_type_when_an_orphan_remains(self) -> None:
+        canvas = Image.new("RGBA", (renderer.W, renderer.H), (24, 32, 40, 255))
+        draw = ImageDraw.Draw(canvas, "RGBA")
+        with patch.object(renderer, "tiktok_box_has_orphan", side_effect=[True, False]):
+            layout = renderer.tiktok_box_layout(
+                draw,
+                ["Short cover text"],
+                max_box_width=900,
+                max_height=500,
+                start=64,
+                minimum=60,
+            )
+
+        self.assertEqual(layout["font_size"], 63)
+        self.assertFalse(layout["orphaned"])
+
+    def test_short_auto_cover_prefers_upper_third_axis(self) -> None:
+        try:
+            renderer.configure_canvas("3:4", 0.14)
+            layout = {
+                "blocks": [["Take the family trip."]],
+                "height": 100,
+            }
+
+            y, owns_priority = renderer.tiktok_box_preferred_y(
+                {"role": "cover"},
+                layout,
+            )
+
+            self.assertTrue(owns_priority)
+            self.assertEqual(y, round(renderer.H / 3 - layout["height"] / 2))
+        finally:
+            renderer.configure_canvas("9:16")
+
+    def test_body_and_long_cover_do_not_force_upper_third_axis(self) -> None:
+        try:
+            renderer.configure_canvas("3:4", 0.14)
+            body_y, body_priority = renderer.tiktok_box_preferred_y(
+                {"role": "body"},
+                {"blocks": [["Short body copy"]], "height": 100},
+            )
+            long_y, long_priority = renderer.tiktok_box_preferred_y(
+                {"role": "cover"},
+                {"blocks": [["one", "two", "three", "four"]], "height": 260},
+            )
+
+            self.assertFalse(body_priority)
+            self.assertFalse(long_priority)
+            self.assertEqual(body_y, round(renderer.H * 0.14))
+            self.assertEqual(long_y, round(renderer.H * 0.14))
+        finally:
+            renderer.configure_canvas("9:16")
 
     def test_layout_fits_and_draws_opaque_white_boxes(self) -> None:
         canvas = Image.new("RGBA", (renderer.W, renderer.H), (24, 32, 40, 255))

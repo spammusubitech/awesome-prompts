@@ -74,6 +74,17 @@ miserable**.
   if the label is removed. Use labels selectively (normally no more than two in
   a five-carousel batch), avoid repeating the same label, and never place them
   on consecutive covers unless running a deliberate format test.
+- Author a scroll-stopping label and its hook as two separate text blocks, using
+  a double line break between them (for example, `Unpopular personal finance
+  opinion:\n\nTake the family trip.`). Never let the label run directly into the
+  hook as one wrapped paragraph.
+- Avoid auto-wraps that leave a single orphan word on the final line. Rebalance
+  the wrap or reduce the type size until the final line contains at least two
+  words; intentional one-word list items are exempt.
+- Short cover treatments of three rendered lines or fewer should be centered
+  around the upper-third axis of the image. This is a cover-specific default,
+  not a body-slide rule. Protected heads, the 14% safe-top margin, and explicit
+  placement instructions still take priority.
 - Cover text must never overlap Dad's head or his daughter's head. Treat either
   silhouette as protected space even though both people face away from camera.
   Prefer a cover with natural negative space; otherwise add normalized

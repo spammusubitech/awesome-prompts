@@ -276,6 +276,16 @@ increasing the line overlap by the same amount so baseline spacing does not
 change. Use TikTok Sans SemiBold for this treatment; outlined treatments remain
 ExtraBold.
 
+**Native wrap and cover placement** — never leave one auto-wrapped orphan word
+on the final line; rebalance the preceding line or reduce the type size, while
+preserving intentional one-word list items. When a cover uses a scroll-stopping
+label such as “Unpopular personal finance opinion:”, author the label and hook
+as separate blocks with a double line break. For short cover treatments of
+three rendered lines or fewer, prefer a vertical center around one-third of the
+canvas height instead of the image center. This upper-third anchor is specific
+to short covers; body slides and longer covers remain content-aware, and safe
+margins plus protected subject regions always take priority.
+
 **Protected subject features** — honor account-level clearance rules for cover
 subjects. When an account says heads or faces must stay unobstructed, the visual
 gate rejects any text collision even when the subject faces away from camera.
