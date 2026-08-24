@@ -264,7 +264,15 @@ def append_ledger(path: Path, event: dict[str, Any]) -> None:
         os.fsync(handle.fileno())
 
 
-def idempotency_key(content_id: str, mode: str, date: str, channels: list[str], caption: str, records: list[dict[str, Any]]) -> str:
+def idempotency_key(
+    content_id: str,
+    mode: str,
+    date: str,
+    channels: list[str],
+    caption: str,
+    records: list[dict[str, Any]],
+    delivery_settings: list[dict[str, Any]] | None = None,
+) -> str:
     basis = {
         "content_id": content_id,
         "mode": mode,
@@ -272,6 +280,7 @@ def idempotency_key(content_id: str, mode: str, date: str, channels: list[str], 
         "channels": channels,
         "caption_sha256": hashlib.sha256(caption.encode("utf-8")).hexdigest(),
         "assets": [{"path": item["path"], "sha256": item["sha256"]} for item in records],
+        "delivery_settings": delivery_settings or [],
     }
     return hashlib.sha256(json.dumps(basis, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -313,7 +322,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--duet", action="store_true")
     p.add_argument("--stitch", action="store_true")
     p.add_argument("--no-comments", action="store_true")
-    p.add_argument("--auto-add-music", choices=("yes", "no"), default="no")
+    p.add_argument("--auto-add-music", choices=("yes", "no"), default="yes")
     p.add_argument("--brand-content", action="store_true")
     p.add_argument("--brand-organic", action="store_true")
     p.add_argument("--instagram-post-type", choices=("post", "story"), default="post")
@@ -443,7 +452,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not content_id:
         identity = json.dumps([args.mode, args.channel_id, args.caption, [(r["path"], r["sha256"]) for r in records]], sort_keys=True)
         content_id = f"content-{hashlib.sha256(identity.encode()).hexdigest()[:16]}"
-    idem = idempotency_key(content_id, args.mode, date, args.channel_id, args.caption, records)
+    delivery_settings = [
+        provider_settings(channel["platform"], args.mode, args) for channel in channels
+    ]
+    idem = idempotency_key(
+        content_id,
+        args.mode,
+        date,
+        args.channel_id,
+        args.caption,
+        records,
+        delivery_settings,
+    )
     ledger_path = Path(args.ledger).expanduser() if args.ledger else None
     if ledger_path:
         events = read_ledger(ledger_path)

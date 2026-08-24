@@ -130,6 +130,17 @@ class SchedulePostTests(unittest.TestCase):
         self.assertEqual(post["value"][0]["image"][0]["id"][:8], "DRY_RUN:")
         self.assertTrue(post["settings"]["video_made_with_ai"])
         self.assertEqual(post["settings"]["content_posting_method"], "DIRECT_POST")
+        self.assertEqual(post["settings"]["autoAddMusic"], "yes")
+
+    def test_audio_setting_is_part_of_delivery_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "slide.png"
+            media.write_bytes(b"png")
+            records = schedule.media_records([str(media)])
+        common = ("content-1", "schedule", "2026-08-25T01:00:00.000Z", ["chan"], "caption", records)
+        without_music = schedule.idempotency_key(*common, [{"autoAddMusic": "no"}])
+        with_music = schedule.idempotency_key(*common, [{"autoAddMusic": "yes"}])
+        self.assertNotEqual(without_music, with_music)
 
     def test_delete_post_is_dry_run_by_default_and_live_is_ledger_aware(self):
         dry_args = self.parse("--delete-post", "post-1")
@@ -255,18 +266,24 @@ class SchedulePostTests(unittest.TestCase):
             media.write_bytes(b"png")
             ledger_path = Path(tmp) / "delivery.jsonl"
             records = schedule.media_records([str(media)])
+            args = self.parse(
+                "--channel-id", "chan", "--mode", "draft", "--media", str(media),
+                "--content-id", "content-1", "--ledger", str(ledger_path), "--live",
+            )
             idem = schedule.idempotency_key(
-                "content-1", "draft", "2026-07-31T12:00:00.000Z", ["chan"], "", records
+                "content-1",
+                "draft",
+                "2026-07-31T12:00:00.000Z",
+                ["chan"],
+                "",
+                records,
+                [schedule.provider_settings("tiktok", "draft", args)],
             )
             schedule.append_ledger(ledger_path, {
                 "event": "create_attempt",
                 "content_id": "content-1",
                 "idempotency_key": idem,
             })
-            args = self.parse(
-                "--channel-id", "chan", "--mode", "draft", "--media", str(media),
-                "--content-id", "content-1", "--ledger", str(ledger_path), "--live",
-            )
             client = FakeClient()
             with mock.patch.object(schedule, "client_from_env", return_value=client):
                 with self.assertRaises(schedule.InputError) as caught:
